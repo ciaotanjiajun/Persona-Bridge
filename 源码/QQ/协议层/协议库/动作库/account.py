@@ -290,7 +290,7 @@ def 点赞或戳一戳(原, params):
             return _错(1400, "group_poke 要 group_id")
         _包 = 造.构造戳一戳(目标, params.get("group_id"))
     else:
-        uid = _获赞uid(原, 目标) or ""
+        uid = _获赞uid(原, 目标)[1] or ""   # _获赞uid 返回 (目标, uid, 是否自己) 元组
         if not uid:
             return _错(1404, "还不知道 user_id=%s 的 uid" % 目标)
         次数 = params.get("count") or params.get("times") or 1

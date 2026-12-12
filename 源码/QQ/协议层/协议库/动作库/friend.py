@@ -165,6 +165,7 @@ def 陌生申请处理(原, params):
     uid = params.get("flag") or params.get("user_id") or ""
     if not uid:
         return _错(1400, "缺 flag 或 user_id")
+    uid = str(uid)      # user_id 是 int，构造里要文本 uid，统一转 str
     同意 = bool(params.get("approve") if params.get("approve") is not None else True)
     _包 = (造.构造陌生申请同意(uid) if 同意 else 造.构造陌生申请拒绝(uid))
     r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
@@ -199,15 +200,15 @@ def 在线状态(原, params):
     for f in 根.全部字段():
         if f.get("字段号") != 1:
             continue
-        条目 = 造.解包(f.get("值") or "")
+        条目 = 造.解包(f.get("值") or "") if f.get("类型") in ("bytes", "msg") else None
         for g in (条目.全部字段() if 条目 else []):
             if g.get("字段号") != 2:
                 continue
-            属性 = 造.解包(g.get("值") or "")
+            属性 = 造.解包(g.get("值") or "") if g.get("类型") in ("bytes", "msg") else None
             for h in (属性.全部字段() if 属性 else []):
                 if h.get("字段号") != 1:
                     continue
-                一 = 造.解包(h.get("值") or "")
+                一 = 造.解包(h.get("值") or "") if h.get("类型") in ("bytes", "msg") else None
                 if 一 and 一.取varint(1) == 27372:
                     值 = 一.取varint(2) or 0
     if 值 is None:

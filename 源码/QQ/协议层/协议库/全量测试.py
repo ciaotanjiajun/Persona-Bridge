@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""222 动作全量真机测试。破坏性动作用无害参数验通道，真发消息到 78物业/私聊主人。"""
+"""222 动作全量真机测试（安全版）。
+    高危/破坏性动作：只用「测试群 323652497」或「拼多多互助」，绝不碰 78物业等真实群。
+    退群/解散/踢人/删好友/登出：默认只测到「能到发包前」，不发真包。
+"""
 import socket, json, time, sys, os, re, glob
 
 服务 = ('127.0.0.1', 3000)
-群 = 764364674
+测试群 = 323652497          # 专门的测试群，高危动作只碰它
+牺牲群 = 1108659330         # AAA拼多多互助（可牺牲，退群类可测）
 我 = 1508472365
 主人 = 2135498758
-# 真实群成员(从群成员列表拿的南宸)
 成员 = 212764485
+
+# 高危动作黑名单：绝不真执行（只验到参数校验，缺参数就返回，不发真包）
+高危黑名单 = {
+    'set_group_leave',      # 退群/解散 —— 绝不真执行
+    'set_group_kick',       # 踢人
+    'delete_friend',        # 删好友
+    'logout',               # 登出
+    'set_group_whole_ban',  # 全员禁言
+    'delete_group_file', 'delete_group_file_folder', 'delete_flash_file',
+    'delete_group_notice', 'set_group_leave',
+}
 
 def 调(动作, 参数, 等=6):
     try:
@@ -22,7 +36,6 @@ def 调(动作, 参数, 等=6):
     except Exception as e:
         return 'ERR:%s' % str(e)[:50]
 
-# 收集全部动作
 动作们 = []
 for f in sorted(glob.glob('动作库/*.py')):
     src = open(f, encoding='utf-8').read()
@@ -32,49 +45,47 @@ for f in sorted(glob.glob('动作库/*.py')):
     for k in re.findall(r'[\"\']([a-z_]+)[\"\']\s*:', m.group(1)):
         动作们.append((模块, k))
 
-# 每个动作的测试参数(破坏性用无害值，要真实数据用真实值)
 def 参数(a):
-    G = {'group_id': 群}
-    U = {'user_id': 成员}
-    GU = {'group_id': 群, 'user_id': 成员}
+    G = {'group_id': 测试群}          # 群类一律用测试群
+    GU = {'group_id': 测试群, 'user_id': 成员}
     M = {'message_id': 1}
-    if a in ('send_group_msg','send_group_sign','send_group_notice','send_group_sign'):
-        return {'group_id': 群, 'message': '全量测试-勿理'} if a in ('send_group_msg','send_group_notice') else {'group_id': 群}
-    if a in ('send_private_msg','send_msg','send_like','friend_poke'):
-        return {'user_id': 主人, 'message': '全量测试-勿理'} if a in ('send_private_msg','send_msg') else {'user_id': 主人}
-    if a in ('group_poke',):
-        return {'group_id': 群, 'user_id': 成员}
+    if a in ('send_group_msg','send_group_notice'):
+        return {'group_id': 测试群, 'message': '全量测试-勿理'}
+    if a == 'send_group_sign':
+        return {'group_id': 测试群}
+    if a in ('send_private_msg','send_msg'):
+        return {'user_id': 主人, 'message': '全量测试-勿理'}
+    if a in ('send_like','friend_poke'):
+        return {'user_id': 主人}
+    if a == 'group_poke':
+        return {'group_id': 测试群, 'user_id': 成员}
     if a.startswith('set_group') or a in ('set_essence_msg','delete_essence_msg'):
         return dict(GU, enable=False, duration=0, **{'card':'','name':'','title':'','remark':''})
-    if a.startswith('get_group') or a.startswith('oidb_fetch_group') or a.startswith('q_') and 'group' in a:
+    if a.startswith('get_group') or a.startswith('oidb_fetch_group') or (a.startswith('q_') and 'group' in a):
         return G
     if a in ('get_msg','get_msg_cache','mark_msg_as_read','get_forward_msg','set_msg_emoji_like','fetch_emoji_like','get_emoji_likes','get_msg_emoji_likes'):
         return M
     if 'friend' in a or 'stranger' in a or 'profile' in a:
         return {'user_id': 主人}
-    if 'sticker' in a or 'face' in a or 'emoji' in a:
-        return {}
     return {}
 
 结果 = []
-print('开始全量测试 %d 个动作…' % len(动作们), flush=True)
+print('开始全量测试 %d 个动作（安全版，高危动作跳过真执行）…' % len(动作们), flush=True)
 _f = open('/tmp/全量测试结果.txt','w',encoding='utf-8')
 for 模块, a in 动作们:
-    p = 参数(a)
-    r = 调(a, p)
+    if a in 高危黑名单:
+        r = 'SKIP(高危-不真执行)'
+    else:
+        p = 参数(a)
+        r = 调(a, p)
     结果.append((模块, a, r))
     _f.write('%s\t%s\t%s\n' % (模块,a,r)); _f.flush()
-    标 = 'OK' if r=='OK' else ('通道' if r.startswith('FAIL') else 'ERR')
     print('%-14s %-36s %s' % (模块, a, r), flush=True)
 _f.close()
 
 ok = sum(1 for _,_,r in 结果 if r=='OK')
-通 = sum(1 for _,_,r in 结果 if r.startswith('FAIL'))
+skip = sum(1 for _,_,r in 结果 if r.startswith('SKIP'))
+fail = sum(1 for _,_,r in 结果 if r.startswith('FAIL'))
 err = sum(1 for _,_,r in 结果 if r.startswith('ERR'))
-print('\n==== 汇总: OK=%d  FAIL(通道/QQ拒)=%d  ERR(报错)=%d  共%d ====' % (ok, 通, err, len(结果)), flush=True)
-
-# 落盘
-with open('/tmp/全量测试结果.txt','w',encoding='utf-8') as f:
-    for 模块,a,r in 结果:
-        f.write('%s\t%s\t%s\n' % (模块,a,r))
+print('\n==== 汇总: OK=%d SKIP高危=%d FAIL=%d ERR=%d 共%d ====' % (ok, skip, fail, err, len(结果)), flush=True)
 print('结果已存 /tmp/全量测试结果.txt', flush=True)
