@@ -39,8 +39,8 @@ def _取密钥号():
 
 def 客户端密钥():
     """客户端密钥 (密钥, 键号)。0x102a_1。"""
-    cmd, body = 造.构造Oidb(_取密钥号(), 1, b"", 1)
-    r = _协议核心().发包(cmd, bytes.fromhex(body["body_hex"]) if isinstance(body, dict) else body, 8.0, False)
+    _包 = 造.构造Oidb(_取密钥号(), 1, b"", 1)
+    r = _协议核心().发包(_包["cmd"], bytes.fromhex(_包["body_hex"]), 8.0, False)
     业务码, 正文, _ = r
     if 业务码 != 0 or not 正文:
         return None
@@ -59,9 +59,9 @@ def 客户端密钥():
 def 域密钥(域名):
     """域名 → {域: 钥}。0x102a_0。"""
     体 = 造.字节段(1, 文本=域名)
-    cmd, body = 造.构造Oidb(_取密钥号(), 0, 体, 1)
+    _包 = 造.构造Oidb(_取密钥号(), 0, 体, 1)
     表 = {}
-    r = _协议核心().发包(cmd, bytes.fromhex(body["body_hex"]), 8.0, False)
+    r = _协议核心().发包(_包["cmd"], bytes.fromhex(_包["body_hex"]), 8.0, False)
     业务码, 正文, _ = r
     if 业务码 != 0 or not 正文:
         return 表
