@@ -35,13 +35,21 @@ fn _段转元素(端: &协议端, 段: &serde_json::Value) -> Result<Vec<u8>, St
                 .unwrap_or("");
             Ok(造::文本元素(文))
         }
-        "face" => {
-            let id = 数据.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-            // 表情 Elem{ 2: { 1: id } }
-            let mut 内 = Vec::new();
-            内.extend(造::变长(1, id as u64));
-            Ok(造::字节段(2, &内))
-        }
+            "face" => {
+                // OneBot 的 face id 可能是数字也可能是字符串（"178"），都认。
+                let id = 数据
+                    .get("id")
+                    .and_then(|v| v.as_i64())
+                    .or_else(|| 数据.get("id").and_then(|v| v.as_str()).and_then(|s| s.parse::<i64>().ok()))
+                    .unwrap_or(0);
+                // QQ 系统表情 Elem{ 2: FaceElem{ 1: faceIndex(id), 3: faceType(id+100) } }。
+                // faceType 实测 = faceIndex + 100（id=1→101 /撇嘴，id=2→102 /色…）。
+                // 只发 1:id 缺 3:faceType，客户端认不出类型，显示「该消息类型暂不支持查看」。
+                let mut 内 = Vec::new();
+                内.extend(造::含零变长(1, id as u64));            // faceIndex（id=0 也要写）
+                内.extend(造::含零变长(3, (id + 100) as u64));    // faceType = id + 100
+                Ok(造::字节段(2, &内))
+            }
         "at" => {
             let qq = 数据.get("qq").and_then(|v| v.as_str()).unwrap_or("");
             // 按 Text 带 #12 的 @ 形状发：Elem{ 1: Text{ 1: 文, 12: { 3: 2, 4: uin } } }

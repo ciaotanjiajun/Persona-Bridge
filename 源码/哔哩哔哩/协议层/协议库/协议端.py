@@ -60,7 +60,8 @@ import 私信            # noqa: E402
 import 视频            # noqa: E402
 import App私信         # noqa: E402
 import 平板登录        # noqa: E402
-from 服务端 import OneBot端, 动作服务   # noqa: E402
+from 服务端 import OneBot端            # noqa: E402   投递仍用共用层（事件 POST 给机器人）
+from 动作worker import 动作worker        # noqa: E402   动作面挂到 Rust OneBot 骨架（跨语言）
 from 轮询骨架 import 轮询骨架          # noqa: E402   ← B站/抖音共用的心跳+轮询循环
 
 
@@ -1015,12 +1016,10 @@ def main():
         日志控制.打("错误", "cookie 可能失效：nav 没返回 uid")
     日志控制.打("常规", "身份：%s（%s）" % (我.get("昵称") or "?", 我.get("uin") or "?"))
 
-    服务 = 动作服务(端, str(配置.get("主机") or "127.0.0.1"),
-                    int(配置.get("端口") or 0), str(配置.get("token") or ""))
+    服务 = 动作worker(端, str(配置.get("主机") or "127.0.0.1"),
+                     int(配置.get("端口") or 0), str(配置.get("token") or ""))
     服务.启动()
-    日志控制.打("常规", "OneBot HTTP：http://%s:%s（token %s）"
-                        % (配置.get("主机") or "127.0.0.1", 配置.get("端口"),
-                           "已设" if 配置.get("token") else "没设"))
+    日志控制.打("常规", "动作面已挂 Rust OneBot（HTTP/token/路由 在 Rust 骨架，本进程只跑平台动作）")
     日志控制.打("常规", "投递 → %s ｜ 轮询 %s 秒 ｜ 自动已读 %s"
                         % (端.投递地址 or "（off，只供接口不喂机器人）",
                            端.轮询秒, "开" if 端.自动已读 else "关"))

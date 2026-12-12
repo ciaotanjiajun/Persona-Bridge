@@ -7,7 +7,6 @@ pub mod persistence;
 pub mod protocol;
 pub mod codec;
 pub mod actions;
-pub mod service;
 pub mod websocket;
 pub mod message;
 pub mod msgparse;
@@ -20,6 +19,12 @@ pub mod group_action_builder;
 pub mod keepalive;
 pub mod frame_session;
 pub mod hook;
+#[path = "onebot桥.rs"]
+pub mod onebot桥;
+#[path = "原语服务.rs"]
+pub mod 原语服务;
+#[path = "动作转发.rs"]
+pub mod 动作转发;
 
 pub use persistence::持久化;
 pub use protocol::协议端;

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""voice.py —— QQ 语音域（Python 常变层，A1 彻底派）。
+
+对照 Rust actions/query.rs 语音部分 + silk.rs。语音转码走 pilk（Python silk 库，
+宿主层/依赖库/pilk），语音转文字走发包 pttTrans.Trans*。A1：pilk 调用进 Python。
+"""
+
+import os
+import sys
+
+import 造
+
+# pilk（Python silk 库）—— A1：语音编解码直接 Python 调它
+sys.path.insert(0, "/home/Rinagi/Downloads/Bot/连接/QQ/宿主层/依赖库")
+try:
+    import pilk  # noqa: E402
+except Exception:                                               # noqa: BLE001
+    pilk = None
+
+
+def _好(data):
+    return {"status": "ok", "retcode": 0, "message": "success", "data": data}
+
+
+def _错(码, 话, data=None):
+    return {"status": "failed", "retcode": int(码), "message": 话, "data": data}
+
+
+def _本地音频路径(名):
+    """从 file/md5 推本地语音路径（QQ 收下落盘的语音）。"""
+    候选 = [
+        os.path.join("/home/Rinagi/Downloads/Bot/连接/账号/QQ", "语音", 名),
+        名,
+    ]
+    for 路 in 候选:
+        if 路 and os.path.exists(路):
+            return 路
+    return ""
+
+
+def 语音转码(原, params):
+    """decode_voice / voice_to_wav —— SILK → WAV（pilk）。"""
+    路 = (params.get("path") or "").strip()
+    if not 路:
+        名 = params.get("file") or params.get("md5") or ""
+        路 = _本地音频路径(名) if 名 else ""
+    if not 路 or not os.path.exists(路):
+        return _错(1404, "本地找不到这个语音（QQ 要先收下并落盘）")
+    if pilk is None:
+        return _错(1500, "pilk 语音库没加载")
+    出 = params.get("out") or os.path.splitext(路)[0] + ".wav"
+    try:
+        pilk.silk_to_wav(路, 出)
+        秒 = pilk.get_duration(路) / 1000.0
+    except Exception as e:                                       # noqa: BLE001
+        return _错(1500, "转码失败：%s" % e)
+    return _好({"path": 出, "url": "file://%s" % 出,
+                "size": os.path.getsize(出), "seconds": 秒})
+
+
+def _语音转文字(原, params):
+    """fetch_ptt_text / get_ptt_text / get_record_text —— pttTrans.Trans*。"""
+    mid = params.get("message_id") or params.get("msg_id")
+    if not mid:
+        return _错(1400, "fetch_ptt_text 要 message_id")
+    # 从持久层查这条语音消息的段（fileId/md5/duration/…）
+    消息 = 原.调("查消息", {"mid": mid}) or {}
+    if not 消息:
+        return _错(1404, "消息不存在或还没到（缓存里没 mid=%s）" % mid)
+    内容 = 消息.get("内容") or ""
+    段 = []
+    if isinstance(内容, str) and 内容.startswith("{"):
+        import json as _json
+        try:
+            段 = (_json.loads(内容).get("段") or [])
+        except Exception:                                        # noqa: BLE001
+            段 = []
+    ptt = next((s for s in 段 if (s.get("类型") == "语音" or s.get("type") in ("record", "ptt"))), None)
+    if not ptt:
+        return _错(1404, "这条消息里没有语音段")
+
+    def 取数(k):
+        v = ptt.get(k) or (ptt.get("data") or {}).get(k) or 0
+        return int(v) if isinstance(v, (int, float)) else 0
+
+    群号 = 消息.get("群号") or 0
+    发送者 = 消息.get("发送者") or 0
+    自号 = int(原.调("取自己账号") or 0)
+    md5_hex = ptt.get("md5") or ""
+    uuid = ptt.get("uuid") or ptt.get("fileUuid") or ""
+    是群 = bool(群号)
+    if 是群:
+        item = 造.拼(造.含零变长(1, mid), 造.含零变长(2, 发送者), 造.含零变长(3, 群号),
+                    造.含零变长(4, 取数("fileId")), 造.字节段(5, 文本=md5_hex),
+                    造.含零变长(6, 取数("duration")), 造.含零变长(7, 取数("fileSize")),
+                    造.含零变长(8, 取数("voiceFormat")), 造.字节段(9, 文本=uuid),
+                    造.含零变长(10, 0))
+        体 = 造.拼(造.含零变长(1, 1), 造.字节段(2, 数据=item))
+    else:
+        item = 造.拼(造.含零变长(1, mid), 造.含零变长(2, 发送者), 造.含零变长(3, 自号),
+                    造.字节段(4, 文本=uuid), 造.含零变长(5, 取数("duration")),
+                    造.含零变长(6, 取数("fileSize")), 造.含零变长(7, 取数("voiceFormat")),
+                    造.含零变长(8, 0), 造.字节段(9, 文本=md5_hex))
+        体 = 造.拼(造.含零变长(1, 2), 造.字节段(3, 数据=item))
+    cmd = "pttTrans.TransGroupPttReq" if 是群 else "pttTrans.TransC2CPttReq"
+    try:
+        r = 原.调("发包", {"cmd": cmd, "body_hex": 体.hex(), "超时": 10.0, "裸": True})
+    except RuntimeError as e:
+        return _错(1500, "%s 无应答：%s" % (cmd, e))
+    根 = 造.解包(r.get("正文_hex", ""))
+    类型 = 根.取varint(1) or 0
+    容号 = 2 if 类型 == 1 else 3
+    容_hex = 根.取bytes_hex(容号)
+    if not 容_hex:
+        return _错(1500, "%s 回包没给结果体" % cmd)
+    内 = 造.解包(容_hex)
+    err = 内.取varint(2) or 0
+    文号 = 9 if 类型 == 1 else 8
+    text = 内.取string(文号) or ""
+    if err:
+        return _错(err, "%s 被拒 errCode=%s" % (cmd, err))
+    return _好({"text": text, "errCode": 0, "mid": mid, "是群": 是群})
+
+
+# ================================================================ 注册
+动作表 = {
+    "decode_voice": 语音转码,
+    "voice_to_wav": 语音转码,
+    "fetch_ptt_text": _语音转文字,
+    "get_ptt_text": _语音转文字,
+    "get_record_text": _语音转文字,
+}
+
+
+def 处理(原, action, params):
+    fn = 动作表.get(action)
+    if not fn:
+        return None
+    return fn(原, params or {})

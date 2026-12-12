@@ -7,13 +7,13 @@ use crate::oidb;
 use crate::protocol::协议端;
 use crate::wire_format::{线消息, 线格式类型, 字段值};
 
-const FACEROAM服务: &str = "Faceroam.OpReq";
+pub const FACEROAM服务: &str = "Faceroam.OpReq";
 const 客户端版本: &str = "10.0.26200";
 const 列表QQ版本: &str = "9.9.28-46928";
 
 /// Faceroam inner（field1=1, osVersion, [qqVersion]）
 /// 列表带 qqVersion，删除不带（wire dump 里 inner 长度差 14 字节）。
-fn 构造inner(带qq版: bool) -> Vec<u8> {
+pub fn 构造inner(带qq版: bool) -> Vec<u8> {
     let mut 内 = 造::变长(1, 1);
     内.extend(造::字节段(2, 客户端版本.as_bytes()));
     if 带qq版 {

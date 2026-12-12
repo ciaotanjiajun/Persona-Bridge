@@ -82,13 +82,13 @@ pub fn 全员禁言(端: &协议端, params: &serde_json::Value) -> serde_json::
     if 群号 == 0 {
         return json!({"status": "failed", "retcode": 1400, "message": "缺 group_id", "data": null});
     }
-    let 开 = params.get("enable").and_then(|v| v.as_bool()).unwrap_or(true);
+    let 开 = params.get("enable").and_then(|v| v.as_bool()).unwrap_or(false);   // 不给 enable=关，别默认禁言
     let 状态: u64 = if 开 { 0xFFFFFFFF } else { 0 };
     // muteState{17 state} — 用变长含零（state 可能是 0，packed 编码会丢）
     let 状态体 = {
         let mut v = Vec::new();
         // #17 = varint，0 也要发（用 _变长含零 的语义：先编码 tag 再编码值）
-        v.extend(造::变长(17, 状态));
+        v.extend(造::含零变长(17, 状态));   // state=0（关禁言）也必须发，变长对 0 不写会发不出关闭信号
         v
     };
     let 体 = {

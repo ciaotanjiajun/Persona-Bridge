@@ -114,7 +114,7 @@ fn _附加业务信息(群号: i64, 语音: bool) -> Vec<u8> {
 }
 
 /// NTV2UploadRichMediaReq 正文
-fn 构造请求(
+pub fn 构造请求(
     信息: &serde_json::Value,
     群号: i64,
     对方uid: &str,

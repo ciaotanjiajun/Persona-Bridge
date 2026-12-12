@@ -9,6 +9,14 @@ pub mod v12;
 pub mod polling;
 pub mod source_detect;
 pub mod logging;
+#[path = "onebot端.rs"]
+pub mod onebot端;
+#[path = "动作服务.rs"]
+pub mod 动作服务;
+#[path = "动作后端.rs"]
+pub mod 动作后端;
+#[path = "外接端.rs"]
+pub mod 外接端;
 
 // 重新导出常用类型
 pub use source::{平台, 账号配置, 账号管理器};

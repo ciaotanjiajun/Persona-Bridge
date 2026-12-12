@@ -9,7 +9,9 @@
 //!   5. 启动 HTTP 动作服务
 //!   6. 跑协议端事件循环
 
-use qq_protocol::{协议端, 持久化, service::动作服务, hook::钩子, keepalive};
+use qq_protocol::{协议端, 持久化, hook::钩子, keepalive, onebot桥::QQ桥, 原语服务::原语服务 as 原语服务器};
+use onebot::onebot端::协议端 as 统一协议端;
+use onebot::动作服务::动作服务;
 use std::sync::Arc;
 
 #[tokio::main]
@@ -35,6 +37,9 @@ async fn main() -> anyhow::Result<()> {
 
     // 2. 创建协议端 + 钩子
     let 端 = 协议端::new(&账号, &昵称, "12", &投递地址, Some(持久));
+    // 把协议端挂进编解码器：不挂的话 编解码.端 永远是 None，取uid 会跳过 SQLite、
+    // 只查内存 uid 表 —— 进程一重启 uid 就丢，私聊/发表情全报「要先知道对方 uid」。
+    端.编解码.lock().挂端(端.clone());
     let 钩 = Arc::new(钩子::new(&运行时目录));
     端.设钩子(钩.clone());
 
@@ -43,10 +48,26 @@ async fn main() -> anyhow::Result<()> {
     //    否则动作服务永远不起，机器人侧就一直报「无心跳」。
     //    （对齐 B 站/抖音协议端的顺序：HTTP 先起，轮询/心跳后起。）
     {
-        let 服务 = 动作服务::new(端.clone(), "127.0.0.1", 动作端口, &token);
+        let 桥 = QQ桥::新建(端.clone());
+        let 服务 = Arc::new(动作服务::新建(桥 as Arc<dyn 统一协议端>, "127.0.0.1", 动作端口, &token));
+        let 服务2 = Arc::clone(&服务);
+        tokio::spawn(async move {
+            if let Err(e) = 服务2.启动().await {
+                log::error!("动作服务异常退出: {}", e);
+            }
+        });
+    }
+
+    // 3b. 起「原语服务」：给 Python 动作层暴露 协议原语（造包/发包/解包/状态）。
+    //     动作逻辑在 Python（常变好改），协议原语留 Rust（不变、编译层）——
+    //     Python 动作经这座桥调原语，不必碰 protobuf。
+    {
+        let 原语端口: u16 = std::env::var("QQ_PRIMITIVE_PORT")
+            .ok().and_then(|v| v.parse().ok()).unwrap_or(3020);
+        let 服务 = 原语服务器::新建(端.clone(), "127.0.0.1", 原语端口);
         tokio::spawn(async move {
             if let Err(e) = 服务.启动().await {
-                log::error!("动作服务异常退出: {}", e);
+                log::error!("原语服务异常退出: {}", e);
             }
         });
     }

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""钩子.py —— 连 QQ 载荷层、发包、收包循环、应答缓存（Python 协议核心，常变层）。
+
+对照 Rust 源码层/src/hook.rs。这层是载荷层管道的 Python 端：
+  发包  →  control.sock（op=2 sendRequest）
+  收包  →  recv.sock（上行 op=6 / 应答 response.*）—— 后台线程读 recv 流、_处理帧 分发
+
+关键约定（跟 Rust 一致，改错会「收包:0、发包全超时」）：
+  · 发包写 control.sock，收包（上行 + 应答）读 recv.sock，两条分工。
+  · 应答按 cmd 名 `response.{原命令}` 回填缓存，发包方 _等应答 轮询缓存（不抢读流）。
+"""
+
+import os
+import threading
+import time
+
+from 帧会话 import 帧会话, 帧, OP_发请求
+
+
+class 钩子:
+    def __init__(self, 运行时目录):
+        self.帧会话 = 帧会话(运行时目录)
+        self.运行时目录 = 运行时目录
+        self.应答缓存 = {}            # cmd -> (body, error)
+        self.锁 = threading.Lock()
+        self.上行回调 = None           # (cmd, request_id, uin, body, error) -> None
+        self.最后收包 = 0
+        self.收包数 = 0
+        self.载荷pid = 0
+        self._收包线程 = None
+        self._停 = False
+
+    # ------------------------------------------------ 连接
+    def 连接(self):
+        self.帧会话.连接()
+        self.帧会话.连接recv()
+
+    # ------------------------------------------------ 发包
+    def 发包(self, service_cmd, body, 想要回包=True, 超时=8.0):
+        if not self.帧会话.已连接():
+            raise RuntimeError("未连接到载荷层")
+        # op=2 = 发请求（逆向确认：op==2 才入 job 队列 → 真发）
+        f = 帧(op=OP_发请求, request_id=0)
+        f.cmd = service_cmd.encode("utf-8")
+        f.body = body or b""
+        self.帧会话.发送(f)
+        if not 想要回包:
+            return {"error": 0}
+        应答, 错 = self._等应答(service_cmd, 超时)
+        return {"body": 应答, "error": 错}
+
+    def _等应答(self, cmd, 超时=8.0):
+        """纯轮询应答缓存（收包线程读 recv 流并回填缓存，这里不抢读流）。"""
+        截止 = time.time() + 超时
+        while True:
+            with self.锁:
+                if cmd in self.应答缓存:
+                    return self.应答缓存.pop(cmd)
+            if time.time() >= 截止:
+                raise RuntimeError("%s 等待应答超时" % cmd)
+            time.sleep(0.02)
+
+    # ------------------------------------------------ 收包循环
+    def 启动收包循环(self):
+        """后台线程从 recv.sock 收帧并分发（上行 → 回调；应答 → 缓存）。"""
+        self._收包线程 = threading.Thread(target=self._收包跑, daemon=True)
+        self._收包线程.start()
+
+    def _收包跑(self):
+        while not self._停:
+            try:
+                f = self.帧会话.接收recv()
+            except Exception:                                    # noqa: BLE001
+                if self._停:
+                    return
+                time.sleep(0.2)
+                continue
+            self._处理帧(f)
+
+    def _处理帧(self, f):
+        cmd = f.命令名()
+        self._记收包()
+        if cmd.startswith("response."):
+            原命令 = cmd[len("response."):]
+            with self.锁:
+                self.应答缓存[原命令] = (f.body, f.头.status)
+        else:
+            uin = (f.msg or b"").decode("utf-8", "replace")
+            if self.上行回调:
+                self.上行回调(cmd, f.头.request_id, uin, f.body, f.头.status)
+
+    def _记收包(self):
+        with self.锁:
+            self.最后收包 = int(time.time())
+            self.收包数 += 1
+
+    # ------------------------------------------------ 状态
+    def 设上行回调(self, fn):
+        self.上行回调 = fn
+
+    def 最后收包(self):
+        return self.最后收包
+
+    def 收包数(self):
+        return self.收包数
+
+    def 登录态(self):
+        return {}
+
+    def pid(self):
+        if self.载荷pid > 0:
+            return self.载荷pid
+        try:
+            for 名 in os.listdir(self.运行时目录):
+                if 名.startswith("mojo.") and 名.endswith(".control.sock"):
+                    try:
+                        self.载荷pid = int(名.split(".")[1])
+                        return self.载荷pid
+                    except (IndexError, ValueError):
+                        pass
+        except FileNotFoundError:
+            pass
+        return 0
+
+    def _socket在(self):
+        try:
+            for 名 in os.listdir(self.运行时目录):
+                if 名.startswith("mojo.") and ".sock" in 名:
+                    return True
+        except FileNotFoundError:
+            pass
+        return False
+
+    def 健康(self):
+        # 2 分钟内收过包就算健康（心跳 30s 一轮）；否则看载荷 socket 在不在
+        if self.最后收包 > 0 and time.time() - self.最后收包 < 120:
+            return True
+        return self.pid() > 0 and self._socket在()
+
+    def 停(self):
+        self._停 = True

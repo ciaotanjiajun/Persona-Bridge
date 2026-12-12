@@ -799,15 +799,11 @@ mod tests {
         f212.extend(字节段(1, b"/download?appid=1407&fileid=x"));
         let mut f21 = Vec::new();
         f21.extend(字节段(2, &f212));
-        let mut f2 = Vec::new();
-        f2.extend(字节段(1, &f21));
         // f2.f2 = { f1: { f11: { f30: rkey } } }
         let mut f22111 = Vec::new();
         f22111.extend(字节段(30, b"&rkey=abc"));
-        let mut f2211 = Vec::new();
-        f2211.extend(字节段(11, &f22111));
         let mut f221 = Vec::new();
-        f221.extend(字节段(1, &f2211));
+        f221.extend(字节段(11, &f22111));
         let mut f22 = Vec::new();
         f22.extend(字节段(1, &f221));
         明细.extend(字节段(1, &f21));

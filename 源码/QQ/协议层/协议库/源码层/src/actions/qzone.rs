@@ -21,6 +21,8 @@ const 点赞口: &str = "https://h5.qzone.qq.com/proxy/domain/w.qzone.qq.com/cgi
 const 详情口: &str = "https://h5.qzone.qq.com/http2rpc/gotrpc/v1/GetFeedDetail/GetFeedDetail";
 const 改口: &str = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_update";
 const 详情入口: &str = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6";
+const 列表口: &str = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6";
+const 列表口备: &str = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6";
 
 const 权限值: [i64; 5] = [1, 4, 16, 64, 128];
 
@@ -46,7 +48,18 @@ fn 请求头(凭据: &serde_json::Value, uin: &str, 来源: Option<&str>) -> Has
 
 /// 取 qzone 凭据（p_skey + bkn + uin）
 fn 取qzone凭据(端: &协议端) -> Result<serde_json::Value, String> {
-    web_cred::取凭据(端, "qzone.qq.com").ok_or_else(|| "拿不到 p_skey（0x102a_0 没回东西），空间接口用不了".to_string())
+    // 走 换cookie罐（ptlogin2 换 cookie 罐），跟 get_credentials 同源 —— 这条实测能拿到 p_skey。
+    // 旧的 web_cred::取凭据 走 0x102a_0 域密钥，实测返回空表，整个 qzone 域全拿不到 p_skey。
+    let (罐, _串, _调) = web_cred::换cookie罐(端, "qzone.qq.com");
+    let 罐 = 罐.ok_or_else(|| "拿不到 qzone cookie（换 cookie 罐没回东西）".to_string())?;
+    let p_skey = 罐.get("p_skey").cloned().unwrap_or_default();
+    if p_skey.is_empty() {
+        return Err("拿不到 qzone p_skey（cookie 罐里没有）".to_string());
+    }
+    let uin = 罐.get("uin").cloned().unwrap_or_else(|| 端.取自己账号());
+    Ok(serde_json::json!({
+        "p_skey": p_skey, "bkn": web_cred::算令牌(&p_skey), "uin": uin, "域": "qzone.qq.com",
+    }))
 }
 
 /// 发说说 send_qzone_msg / post_qzone_feed
@@ -381,11 +394,58 @@ fn urlenc(s: &str) -> String {
 /// 说说「列表」的真身原本在 `协议/协议端.py` 的内建分支里，续10 清理旧 Python 时一起删了，
 /// `接口/` 里从来没有独立实现。现在 Rust/Python 都没有说说列表（只有发/删/赞/详情/权限 5 个）。
 /// 网页抓取型（要 cookie + g_tk 的 h5.qzone CGI）攒到最后一批做，做完再把它接上。
-pub fn 说说列表(_端: &协议端, _params: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
-        "status": "failed",
-        "retcode": 1404,
-        "message": "说说列表（get_qzone_feed）尚未实现：原实现在已删的 协议端.py 内建分支，网页抓取型攒最后一批补",
-        "data": null
-    })
-}
+pub fn 说说列表(端: &协议端, params: &serde_json::Value) -> serde_json::Value {
+        let 凭据 = match 取qzone凭据(端) {
+            Ok(x) => x,
+            Err(e) => return json!({"status": "failed", "retcode": 1404, "message": e, "data": null}),
+        };
+        let uin = 凭据.get("uin").and_then(|v| v.as_str()).unwrap_or("");
+        let bkn = 凭据.get("bkn").and_then(|v| v.as_i64()).unwrap_or(0) as u64;
+        let 看谁 = params.get("user_id").or_else(|| params.get("uin")).and_then(|v| v.as_i64()).unwrap_or(0);
+        let 目标 = if 看谁 == 0 { uin.to_string() } else { 看谁.to_string() };
+        let 起 = params.get("start").or_else(|| params.get("pos")).and_then(|v| v.as_i64()).unwrap_or(0);
+        let 限 = params.get("count").or_else(|| params.get("num")).and_then(|v| v.as_i64()).unwrap_or(10);
+        let mut 体 = HashMap::new();
+        for (k, v) in [
+            ("uin", 目标.as_str()), ("hostuin", 目标.as_str()),
+            ("topicId", ""), ("souce", "1"), ("plat", "qzone"),
+            ("res_type", "0"), ("sort", "1"), ("pos", &起.to_string()),
+            ("num", &限.to_string()), ("format", "json"),
+        ] {
+            体.insert(k.to_string(), v.to_string());
+        }
+        let 表单: String = 体.iter().map(|(k, v)| format!("{}={}", urlenc(k), urlenc(v))).collect::<Vec<_>>().join("&");
+        let 头 = 请求头(&凭据, uin, Some(&format!("https://user.qzone.qq.com/{}", 目标)));
+        // 主路由（taotao.qzone.qq.com）常撞 -2/-10000 限流，失败自动降级到备用（taotao.qq.com）。
+        let mut 回 = serde_json::json!({});
+        let mut 成功 = false;
+        for 口 in [列表口, 列表口备] {
+            let (状态, r) = web_cred::取网页文本(&带令牌(口, bkn), Some(&表单), &头, 20);
+            if 状态 == 200 {
+                let 码 = r.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
+                if 码 == 0 { 回 = r; 成功 = true; break; }
+                回 = r;
+            }
+        }
+        if !成功 {
+            let 码 = 回.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
+            return json!({"status": "failed", "retcode": 码,
+                "message": format!("拉说说列表被拒（主备路由都试过）：code={} {}", 码, 回.get("message").and_then(|v| v.as_str()).unwrap_or("")), "data": null});
+        }
+        let 列表 = 回.get("msglist")
+            .and_then(|v| v.as_array().cloned())
+            .or_else(|| 回.get("data").and_then(|d| d.get("msglist")).and_then(|v| v.as_array().cloned()))
+            .unwrap_or_default();
+        let 条们: Vec<serde_json::Value> = 列表.iter().map(|m| {
+            json!({
+                "tid": m.get("tid").and_then(|v| v.as_str()).unwrap_or(""),
+                "内容": m.get("content").and_then(|v| v.as_str()).unwrap_or(""),
+                "时间": m.get("createTime").or(m.get("created_time")).and_then(|v| v.as_i64()).unwrap_or(0),
+                "评论数": m.get("cmtnum").and_then(|v| v.as_i64()).unwrap_or(0),
+                "转发数": m.get("fwdnum").and_then(|v| v.as_i64()).unwrap_or(0),
+            })
+        }).collect();
+        json!({"status": "ok", "retcode": 0, "data": {
+            "list": 条们, "共": 条们.len(), "起": 起, "限": 限, "目标": 目标
+        }})
+    }

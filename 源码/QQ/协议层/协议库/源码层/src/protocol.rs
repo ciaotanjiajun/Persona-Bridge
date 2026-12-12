@@ -221,9 +221,14 @@ impl 协议端 {
 
     /// 处理 OneBot 动作
     pub fn 处理动作(&self, action: &str, params: &serde_json::Value) -> serde_json::Value {
-        // 使用接口注册表
+        // 1. 先问 Python 动作层（常变层，动作入口.py 在 QQ_ACTION_WORKER 端点上）。
+        //    翻好的动作在 Python 跑（好改），回 {"__未翻__":true} 表示还没翻 → 落到 Rust 兜底。
+        if let Some(回) = crate::动作转发::问Python(action, params) {
+            return 回;
+        }
+        // 2. 没翻的动作走 Rust 协议动作引擎（actions/ 接口表）兜底。
         let 表 = crate::actions::接口表.read();
-        
+
         if let Some(处理者) = 表.拿(action) {
             处理者(self, params)
         } else {

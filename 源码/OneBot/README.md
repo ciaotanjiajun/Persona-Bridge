@@ -1,22 +1,35 @@
-# OneBot
+# OneBot 共用层
 
-QQ 协议层的 OneBot v12 对外服务。Rust 内核 + Python 入口。
+**跨平台**的 OneBot v12 共用层（对外服务）。接第二个平台时这一层一行都不用改。
+
+分层判据（2026-12-12）：**固定 / 必须编译 = Rust，扩展 / 常变 = Python**。
+OneBot 这层是「协议壳」（不常改），所以**主体在 Rust**；Python 侧留投递 + 各平台动作面接入。
+
+## 两个内核
+
+| | 文件 | 干什么 |
+|---|---|---|
+| **Rust 共用层** | `源码层/src/动作服务.rs`、`onebot端.rs` | HTTP + token 鉴权 + action 路由 + 11/12 翻译 + 事件投递。**这是共用主体**，三平台共用一份 |
+| **Python 共用层** | `服务端.py`、`动作worker.py`、`v12.py`、`网络.py` | `OneBot端` 基类（投递）、`动作worker.py`（把 B站/抖音的动作面挂到 Rust 骨架，跨语言） |
+
+**QQ** 经 `源码/QQ/协议层/协议库/源码层/src/onebot桥.rs` 直接接 Rust 共用层（协议层本身是 Rust）。
+**B站/抖音** 协议层是 Python，经 `动作worker.py` + Rust `外接端.rs` 接入（动作业务在 Python，协议壳在 Rust）。
 
 ## 目录
 
 | 路径 | 说明 |
 |---|---|
-| `源码层/` | Rust 源码（`src/`，含 `服务端.rs`、`网络.rs` 两个 bin 与 lib） |
-| `dist/` | **编译产物 / 发布物**（`onebot-服务端`、`onebot-网络`、`SHA256SUMS.txt` 校验清单） |
-| `docs/` | 过程文档（搬移计划、进度总结、最终完成报告） |
-| `*.py` | Python 运行入口（服务端、来源、网络、v12、轮询骨架、日志控制、层路径） |
+| `源码层/` | Rust 源码（`src/`，含 `动作服务.rs`/`onebot端.rs`/`动作后端.rs`/`外接端.rs`/`v12.rs`… 与两个 bin） |
+| `成品库/` | **编译产物 / 发布物**（`onebot-服务端`、`onebot-网络`、`SHA256SUMS.txt` 校验清单） |
+| `文档库/` | 过程文档（搬移计划、进度总结、最终完成报告） |
+| `*.py` | Python 侧（`服务端.py` 投递基类、`动作worker.py` 动作面接入、`v12.py` 两代翻译、`轮询骨架.py`、`日志控制.py`、`层路径.py`） |
 
 ## 源码 vs 发布物（照 NeroNet：两者分离，禁止混用）
 
-- **仓库只应版本管理 `源码层/`**，`dist/` 是 `cargo build` 的产物。
-- `dist/` 里的 `onebot-服务端`、`onebot-网络` 对应 `源码层/Cargo.toml` 的两个 `[[bin]]`，
-  重编：`cd 源码层 && cargo build --release`，产物在 `源码层/target/release/`，复制进 `dist/` 并更新 `SHA256SUMS.txt`。
-- `dist/SHA256SUMS.txt` 是发布物校验清单（`sha256sum *` 生成），改动发布物后必须同步更新。
+- **仓库只应版本管理 `源码层/`**，`成品库/` 是 `cargo build` 的产物。
+- `成品库/` 里的 `onebot-服务端`、`onebot-网络` 对应 `源码层/Cargo.toml` 的两个 `[[bin]]`，
+  重编：`cd 源码层 && cargo build --release`，产物在 `源码层/target/release/`，复制进 `成品库/` 并更新 `SHA256SUMS.txt`。
+- `成品库/SHA256SUMS.txt` 是发布物校验清单（`sha256sum *` 生成），改动发布物后必须同步更新。
 
 ## 构建
 
@@ -24,3 +37,9 @@ QQ 协议层的 OneBot v12 对外服务。Rust 内核 + Python 入口。
 cd 源码层
 cargo build --release
 ```
+
+## 端点约定（QQ 动作链，见交接文档「QQ 动作链路」）
+
+- `:3000` — OneBot 动作服务（对外给机器人调）
+- `:3031` — Rust 转发动作 → Python 动作库（B站/抖音 `动作worker.py` 也在这套线协议上）
+- `:3020` — Python 调 Rust 协议原语（QQ 用）

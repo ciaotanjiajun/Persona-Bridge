@@ -72,7 +72,8 @@ import 登录            # noqa: E402
 import 发送            # noqa: E402   ← 发私信 / 读会话（无头浏览器那条路）
 import 刷视频          # noqa: E402   ← 推荐流 / 评论 / 弹幕（另一条无头浏览器路）
 import 名片            # noqa: E402   ← uid → 昵称 + sec_uid
-from 服务端 import OneBot端, 动作服务   # noqa: E402
+from 服务端 import OneBot端            # noqa: E402   投递仍用共用层（事件 POST 给机器人）
+from 动作worker import 动作worker        # noqa: E402   动作面挂到 Rust OneBot 骨架（跨语言）
 from 轮询骨架 import 轮询骨架          # noqa: E402   ← B站/抖音共用的心跳+轮询循环
 
 
@@ -1042,12 +1043,10 @@ def main():
         我 = 端.刷新自己()
         日志控制.打("常规", "身份：%s（%s）" % (我.get("昵称") or "?", 我.get("uin") or "?"))
 
-    服务 = 动作服务(端, str(配置.get("主机") or "127.0.0.1"),
-                    int(配置.get("端口") or 0), str(配置.get("token") or ""))
+    服务 = 动作worker(端, str(配置.get("主机") or "127.0.0.1"),
+                     int(配置.get("端口") or 0), str(配置.get("token") or ""))
     服务.启动()
-    日志控制.打("常规", "OneBot HTTP：http://%s:%s（token %s）"
-                        % (配置.get("主机") or "127.0.0.1", 配置.get("端口"),
-                           "已设" if 配置.get("token") else "没设"))
+    日志控制.打("常规", "动作面已挂 Rust OneBot（HTTP/token/路由 在 Rust 骨架，本进程只跑平台动作）")
     # 收和发是两条路，各自能不能用要分开说 —— 别让人看见「能发」就以为收也正常
     _资料 = os.path.isdir(发送.资料目录(目录))
     日志控制.打("常规", "投递 → %s ｜ 轮询 %s 秒 ｜ 发私信：%s"

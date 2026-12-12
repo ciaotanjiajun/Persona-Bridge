@@ -105,7 +105,7 @@ where
         let params = req.get("params").cloned().unwrap_or(serde_json::json!({}));
         let echo = req.get("echo").cloned();
 
-        let result = crate::service::处理动作(端, action, params);
+        let result = 端.处理动作(action, &params);
 
         let mut response = result;
         if let Some(echo) = echo {
@@ -168,7 +168,7 @@ impl Ws客户端 {
                             let action = req.get("action").and_then(|v| v.as_str()).unwrap_or("");
                             let params = req.get("params").cloned().unwrap_or(serde_json::json!({}));
 
-                            let result = crate::service::处理动作(&端, action, params);
+                            let result = 端.处理动作(action, &params);
 
                             if let Ok(json) = serde_json::to_string(&result) {
                                 use tokio_tungstenite::tungstenite::Message;
