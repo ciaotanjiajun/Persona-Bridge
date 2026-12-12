@@ -42,8 +42,9 @@ def 取好友列表(原, params):
         for f in 根.全部字段():
             if f.get("字段号") == 2 and f.get("类型") == "bytes":
                 新cookie_hex = f.get("值") or ""
-            elif f.get("字段号") == 101 and f.get("类型") == "msg":
-                内 = 树(f.get("值"))
+            elif f.get("字段号") == 101 and f.get("类型") in ("msg", "bytes"):
+                # 回包里好友条目是 bytes(嵌套 protobuf hex)，用 造.解包 解成子树
+                内 = 树(f.get("值")) if f.get("类型") == "msg" else 造.解包(f.get("值") or "")
                 项 = {"user_id": 0, "uid": "", "属性": {}}
                 for g in 内.全部字段():
                     if g.get("字段号") == 3 and g.get("类型") in ("varint", "fixed32", "fixed64"):
@@ -66,6 +67,12 @@ def 取好友列表(原, params):
                     见过.add(项["user_id"])
                     好友们.append(项)
                     本页 += 1
+                    # 记 uid 映射（内存 + 持久），供私信 取uid 用
+                    if 项["uid"]:
+                        try:
+                            原.调("存uid", {"uin": 项["user_id"], "uid": 项["uid"]})
+                        except Exception:                                # noqa: BLE001
+                            pass
         if not 新cookie_hex or 新cookie_hex == cookie_hex or 本页 == 0:
             break
         cookie_hex = 新cookie_hex

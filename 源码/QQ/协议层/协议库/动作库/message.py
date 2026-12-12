@@ -74,12 +74,16 @@ def 发消息(原, params):
     )
     body_hex = 包["body_hex"]
     回 = 原.调("发包", {"cmd": 包["cmd"], "body_hex": body_hex, "超时": 15.0})
-    if 回.get("业务码", 0) != 0:
-        return _错(回.get("业务码") or 1500, "发包被拒：%s" % 回.get("文案"))
+    # PbSendMsg 回包是 SendMessageResponse，不是 OidbBase —— 业务码没有，看 result 才准。
+    # （原实现拿 解OidbBase 的 #3 timestamp 当业务码，timestamp≠0 就误判"被拒"，其实成功了）
     回执 = 造.解发送回包(bytes.fromhex(回.get("正文_hex", "") or ""))
+    if 回执.get("result", 0) != 0:
+        return _错(1500, "发送失败 result=%s %s" % (回执.get("result"), 回执.get("errMsg") or ""))
     发参 = 造.取发送参数(bytes.fromhex(body_hex))
-    return _好({"message_id": str(回执.get("message_id") or ""),
-               "time": 回执.get("time") or int(time.time()),
+    # message_id 用 QQ 分配的真序号（群/私聊），时间用回包时间
+    序号 = 回执.get("群序号") or 回执.get("私聊序号") or 0
+    return _好({"message_id": str(序号),
+               "time": 回执.get("时间") or int(time.time()),
                "序": 发参})
 
 
