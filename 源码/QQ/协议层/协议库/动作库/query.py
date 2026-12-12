@@ -617,7 +617,7 @@ def 取私聊历史(原, params):
     方向 = bool(params.get("direction") if params.get("direction") is not None else True)
     body = 造.构造拉私聊历史(uid, 时间, 随机, 条数, 方向)
     try:
-        r = 原.调("发包", {"cmd": 造.命令名_私聊历史, "body_hex": body.hex(), "超时": 10.0, "裸": True})
+        r = 原.调("发包", {"cmd": 造.命令名_私聊历史, "body_hex": body.hex() if isinstance(body, (bytes, bytearray)) else body, "超时": 10.0, "裸": True})
     except RuntimeError as e:
         return _错(1500, "SsoGetRoamMsg 无应答：%s" % e)
     自号 = int(原.调("取自己账号") or 0)
@@ -734,7 +734,7 @@ def 取合并转发(原, params):
         return _错(1404, "还不知道自己的 uid")
     body = 造.构造取合并转发(res, 自己uid)
     try:
-        r = 原.调("发包", {"cmd": 造.命令名_取合并转发, "body_hex": body.hex(), "超时": 8.0, "裸": True})
+        r = 原.调("发包", {"cmd": 造.命令名_取合并转发, "body_hex": body.hex() if isinstance(body, (bytes, bytearray)) else body, "超时": 8.0, "裸": True})
     except RuntimeError as e:
         return _错(1500, str(e))
     正文 = bytes.fromhex(r.get("正文_hex", ""))
@@ -750,8 +750,8 @@ def 取群成员列表原始(原, params):
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
-    cmd, body = 造.构造群成员列表(群号, b"")
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0, "裸": True})
+    _包 = 造.构造群成员列表(群号, b"")
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0, "裸": True})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群成员列表被拒：%s" % r.get("文案"))
     return _好(_线转字典(原, r.get("正文_hex", "")))

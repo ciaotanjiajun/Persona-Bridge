@@ -199,8 +199,8 @@ def 群分享链接(原, params):
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
-    cmd, body = 造.构造群分享链接(群号)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0})
+    _包 = 造.构造群分享链接(群号)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群分享链接被拒：%s" % r.get("文案"))
     from query import 转字典
@@ -210,8 +210,8 @@ def 群分享链接(原, params):
 def 群标签(原, params):
     """get_group_tags —— 38524_0。"""
     群类型 = params.get("group_class") or 0
-    cmd, body = 造.构造群标签(群类型)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0})
+    _包 = 造.构造群标签(群类型)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群标签被拒：%s" % r.get("文案"))
     from query import 转字典
@@ -223,8 +223,8 @@ def 群待办(原, params):
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
-    cmd, body = 造.构造群待办(群号)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0})
+    _包 = 造.构造群待办(群号)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群待办被拒：%s" % r.get("文案"))
     from query import 转字典
@@ -238,8 +238,8 @@ def 发布群文件(原, params):
     if not 群号 or not 文件id:
         return _错(1400, "缺 group_id / file_id")
     bus_id = params.get("bus_id") or params.get("busi_type") or 102
-    cmd, body = 造.构造发布群文件(群号, 文件id, bus_id)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 10.0})
+    _包 = 造.构造发布群文件(群号, 文件id, bus_id)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 10.0})
     return _好({}) if r.get("业务码", 0) == 0 else _错(r.get("业务码", 1), r.get("文案"))
 
 
@@ -251,8 +251,8 @@ def 转存群文件(原, params):
         return _错(1400, "缺 group_id / file_id")
     app_id = params.get("app_id") or 7
     bus_id = params.get("bus_id") or 102
-    cmd, body = 造.构造转存群文件(群号, 文件id, app_id, bus_id)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0})
+    _包 = 造.构造转存群文件(群号, 文件id, app_id, bus_id)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), r.get("文案"))
     根 = 造.解包(r.get("正文_hex", ""))

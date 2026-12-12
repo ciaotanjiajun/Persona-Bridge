@@ -86,7 +86,7 @@ def 设个性签名(原, params):
     内容 = params.get("long_nick", params.get("longnick", params.get("content"))) or ""
     if not 内容:
         return _错(1400, "缺 content")
-    体 = 造.拼(造.字节段(原, 1, 文本=内容))
+    体 = 造.拼(造.字节段(1, 文本=内容))
     return 造.发解析(原, 0x8A, 0, 体)
 
 
@@ -253,8 +253,8 @@ def 设输入状态(原, params):
     uid = 原.调("取uid", {"uin": 目标}) or ""
     if not uid:
         return _错(1404, "还不知道 user_id=%s 的 uid" % 目标)
-    cmd, body = 造.构造输入状态(uid, 类, 事件)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex() if isinstance(body, bytes) else body, "超时": 8.0})
+    _包 = 造.构造输入状态(uid, 类, 事件)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) == 0:
         return _好({})
     return _错(r.get("业务码", 1), "设输入状态被拒：%s" % r.get("文案"))
@@ -288,14 +288,14 @@ def 点赞或戳一戳(原, params):
     if 动作名 in ("group_poke", "friend_poke") or "poke" in 动作名:
         if 动作名 == "group_poke" and not params.get("group_id"):
             return _错(1400, "group_poke 要 group_id")
-        cmd, body = 造.构造戳一戳(目标, params.get("group_id"))
+        _包 = 造.构造戳一戳(目标, params.get("group_id"))
     else:
         uid = _获赞uid(原, 目标) or ""
         if not uid:
             return _错(1404, "还不知道 user_id=%s 的 uid" % 目标)
         次数 = params.get("count") or params.get("times") or 1
-        cmd, body = 造.构造点赞(uid, 次数)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex() if isinstance(body, bytes) else body,
+        _包 = 造.构造点赞(uid, 次数)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"],
                         "超时": 8.0, "裸": True})
     return _好({"result": r.get("业务码", 0)})
 

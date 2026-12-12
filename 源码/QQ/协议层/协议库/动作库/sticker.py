@@ -63,7 +63,7 @@ def 删收藏表情(原, params):
     表情id = params.get("emoji_id", params.get("face_id")) or ""
     if not 表情id:
         return _错(1400, "删收藏表情缺 emoji_id")
-    r = _faceroam(原, False, 造.拼(造.字节段(原, 2, 文本=表情id)))
+    r = _faceroam(原, False, 造.拼(造.字节段(2, 文本=表情id)))
     if "业务码" not in r:
         return r
     return _好({"deleted": True, "emoji_id": 表情id})

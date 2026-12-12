@@ -150,7 +150,7 @@ def _构造卡片元素(载荷):
 
 def _发消息收尾(原, cmd, body, 超时=12.0):
     """发包 -> 等应答 -> 解回执。"""
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 超时, "裸": True})
+    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex() if isinstance(body, (bytes, bytearray)) else body, "超时": 超时, "裸": True})
     应答 = bytes.fromhex(r.get("正文_hex", ""))
     回执 = 造.解发送回包(应答)
     result = (回执.get("result") or 0)
@@ -251,7 +251,7 @@ def 发图文ark(原, params):
     私聊 = not 群号
     cmd, 外壳 = _图文ark封包(目标, 私聊, 标题, 描述, 摘要, 跳转, 预览)
     try:
-        r = 原.调("发包", {"cmd": cmd, "body_hex": 外壳.hex(), "超时": 12.0, "裸": True})
+        r = 原.调("发包", {"cmd": cmd, "body_hex": 外壳.hex() if isinstance(外壳, (bytes, bytearray)) else 外壳, "超时": 12.0, "裸": True})
     except RuntimeError as e:
         return _错(1500, str(e))
     根 = 造.解包(r.get("正文_hex", ""))
@@ -287,16 +287,16 @@ def 取ark推荐卡(原, params):
         return _错(1400, "缺 group_id 或 user_id")
     if 群号:
         体 = 造.拼(造.变长(1, 1), 造.变长(2, 群号), 造.变长(5, 1))
-        cmd, 外壳 = 造.构造Oidb(0x8b7, 5, 体, 0)
+        _包 = 造.构造Oidb(0x8b7, 5, 体, 0)
         目标字段 = 5
     else:
         phone = params.get("phone_number") or ""
         jump = params.get("jump_url") or ""
         体 = 造.拼(造.变长(1, 用户号), 造.字节段(2, 文本=phone), 造.字节段(3, 文本=jump))
-        cmd, 外壳 = 造.构造Oidb(0x12b6, 0, 体, 0)
+        _包 = 造.构造Oidb(0x12b6, 0, 体, 0)
         目标字段 = 1
     try:
-        r = 原.调("发包", {"cmd": cmd, "body_hex": 外壳.hex(), "超时": 12.0, "裸": True})
+        r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 12.0, "裸": True})
     except RuntimeError as e:
         return _错(1500, str(e))
     根 = 造.解包(r.get("正文_hex", ""))

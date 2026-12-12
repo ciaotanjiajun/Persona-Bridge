@@ -26,7 +26,7 @@ def 设好友备注(原, params):
     if not uid:
         return _错(1404, "还不知道 user_id=%s 的 uid" % uin)
     备注 = params.get("remark") or ""
-    体 = 造.拼(造.字节段(原, 1, 文本=uid), 造.字节段(原, 2, 文本=备注))
+    体 = 造.拼(造.字节段(1, 文本=uid), 造.字节段(2, 文本=备注))
     return 造.发解析(原, 37166, 0, 体)
 
 
@@ -38,7 +38,7 @@ def 设好友分组(原, params):
     if not uid:
         return _错(1404, "还不知道 uid")
     分组 = int(params.get("group_id") or 0)
-    体 = 造.拼(造.字节段(原, 1, 文本=uid), 造.变长(原, 2, 分组))
+    体 = 造.拼(造.字节段(1, 文本=uid), 造.变长(2, 分组))
     return 造.发解析(原, 4693, 0, 体)
 
 
@@ -49,7 +49,7 @@ def 删好友(原, params):
     uid = _uid(原, uin)
     if not uid:
         return _错(1404, "还不知道 uid")
-    体 = 造.拼(造.字节段(原, 1, 文本=uid))
+    体 = 造.拼(造.字节段(1, 文本=uid))
     return 造.发解析(原, 4715, 0, 体)
 
 
@@ -60,7 +60,7 @@ def 清好友备注(原, params):
     uid = _uid(原, uin)
     if not uid:
         return _错(1404, "还不知道 uid")
-    体 = 造.拼(造.字节段(原, 1, 文本=uid))
+    体 = 造.拼(造.字节段(1, 文本=uid))
     return 造.发解析(原, 37167, 0, 体)
 
 
@@ -70,7 +70,7 @@ def 好友申请处理(原, params):
         return _错(1400, "缺 user_id")
     uid = _uid(原, uin) or ""
     通过 = bool(params.get("approve") if params.get("approve") is not None else True)
-    体 = 造.拼(造.字节段(原, 1, 文本=uid), 造.变长(原, 2, 1 if 通过 else 2))
+    体 = 造.拼(造.字节段(1, 文本=uid), 造.变长(2, 1 if 通过 else 2))
     return 造.发解析(原, 2909, 44, 体)
 
 
@@ -155,8 +155,8 @@ def 陌生申请列表(原, params):
     """get_doubt_friends_add_request —— 0xd69_0。"""
     条数 = params.get("count") or 20
     uk = (params.get("cookie") or "").encode()
-    cmd, body = 造.构造陌生申请列表(条数, uk)
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0, "裸": True})
+    _包 = 造.构造陌生申请列表(条数, uk)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0, "裸": True})
     return _好({"原始_hex": r.get("正文_hex", "")})
 
 
@@ -166,8 +166,8 @@ def 陌生申请处理(原, params):
     if not uid:
         return _错(1400, "缺 flag 或 user_id")
     同意 = bool(params.get("approve") if params.get("approve") is not None else True)
-    cmd, body = (造.构造陌生申请同意(uid) if 同意 else 造.构造陌生申请拒绝(uid))
-    r = 原.调("发包", {"cmd": cmd, "body_hex": body.hex(), "超时": 8.0})
+    _包 = (造.构造陌生申请同意(uid) if 同意 else 造.构造陌生申请拒绝(uid))
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) == 0:
         return _好({"done": True, "approve": 同意})
     return _错(r.get("业务码", 1), "陌生申请处理被拒：%s" % r.get("文案"))
