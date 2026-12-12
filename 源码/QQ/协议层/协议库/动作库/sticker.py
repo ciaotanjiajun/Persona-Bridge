@@ -37,7 +37,9 @@ def _faceroam(原, 带qq版, 操作体_hex=""):
     inner = _表情inner(带qq版)
     体 = 造.拼(造.字节段(1, 数据=inner), 操作体_hex)
     服务 = FACEROAM服务
-    r = 原.调("发包", {"cmd": 服务, "body_hex": 体, "超时": 8.0, "裸": True})
+    # body_hex 要 str(hex)，造.拼 返回 bytes，转 hex
+    body_hex = 体.hex() if isinstance(体, (bytes, bytearray)) else (体 or "")
+    r = 原.调("发包", {"cmd": 服务, "body_hex": body_hex, "超时": 8.0, "裸": True})
     return r
 
 

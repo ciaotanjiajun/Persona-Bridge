@@ -21,6 +21,14 @@ def _错(码, 话, data=None):
     return {"status": "failed", "retcode": int(码), "message": 话, "data": data}
 
 
+def _线转字典(原, 正文_hex):
+    try:
+        from 协议核心 import 线消息转字典
+        return 线消息转字典(造.解包(正文_hex))
+    except Exception:                                            # noqa: BLE001
+        return {}
+
+
 def 取好友列表(原, params):
     """get_friend_list：OIDB 0xfd4_1 好友列表，分页拉全。字段解析在 Python。"""
     每页 = int(params.get("count") or 300)
