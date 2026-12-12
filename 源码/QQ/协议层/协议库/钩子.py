@@ -23,6 +23,7 @@ class 钩子:
         self.帧会话 = 帧会话(运行时目录)
         self.运行时目录 = 运行时目录
         self.应答缓存 = {}            # cmd -> (body, error)
+        self.等待中 = set()            # 已发出、正在等应答的 cmd 集合
         self.锁 = threading.Lock()
         self.上行回调 = None           # (cmd, request_id, uin, body, error) -> None
         self.最后收包 = 0
@@ -44,6 +45,8 @@ class 钩子:
         f = 帧(op=OP_发请求, request_id=0)
         f.cmd = service_cmd.encode("utf-8")
         f.body = body or b""
+        with self.锁:
+            self.等待中.add(service_cmd)      # 记下在等这个 cmd 的应答（回包同名裸 cmd）
         self.帧会话.发送(f)
         if not 想要回包:
             return {"error": 0}
@@ -53,13 +56,17 @@ class 钩子:
     def _等应答(self, cmd, 超时=8.0):
         """纯轮询应答缓存（收包线程读 recv 流并回填缓存，这里不抢读流）。"""
         截止 = time.time() + 超时
-        while True:
+        try:
+            while True:
+                with self.锁:
+                    if cmd in self.应答缓存:
+                        return self.应答缓存.pop(cmd)
+                if time.time() >= 截止:
+                    raise RuntimeError("%s 等待应答超时" % cmd)
+                time.sleep(0.02)
+        finally:
             with self.锁:
-                if cmd in self.应答缓存:
-                    return self.应答缓存.pop(cmd)
-            if time.time() >= 截止:
-                raise RuntimeError("%s 等待应答超时" % cmd)
-            time.sleep(0.02)
+                self.等待中.discard(cmd)     # 无论成败，别再把后续同名包当应答
 
     # ------------------------------------------------ 收包循环
     def 启动收包循环(self):
@@ -85,6 +92,12 @@ class 钩子:
             原命令 = cmd[len("response."):]
             with self.锁:
                 self.应答缓存[原命令] = (f.body, f.头.status)
+                self.等待中.discard(原命令)
+        elif cmd in self.等待中:
+            # 裸 cmd 且正是在等的应答（载荷层回的应答 cmd 跟请求同名，不带 response. 前缀）
+            with self.锁:
+                self.应答缓存[cmd] = (f.body, f.头.status)
+                self.等待中.discard(cmd)
         else:
             uin = (f.msg or b"").decode("utf-8", "replace")
             if self.上行回调:

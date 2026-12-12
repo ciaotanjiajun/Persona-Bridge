@@ -278,7 +278,6 @@ def 加群请求列表(原, params):
     "oidb_get_unidirectional_friend_list": 单向好友,
     "get_friend_requests": 好友申请列表,
     "get_group_requests": 加群请求列表,
-    "oidb_get_unidirectional_friend_list": 单向好友,
 }
 
 

@@ -67,10 +67,14 @@ class 帧:
         self.body = b""
 
     def 编码(self):
-        """编码为二进制（跟 Rust 帧.编码 逐字节一致）。"""
-        cmd = self.cmd or b""
-        msg = self.msg or b""
-        body = self.body or b""
+        """编码为二进制（跟 Rust 帧.编码 逐字节一致）。cmd/msg/body 统一转 bytes，防 str/bytes 混用。"""
+        def _字节(x):
+            if x is None:
+                return b""
+            return x.encode("utf-8") if isinstance(x, str) else bytes(x)
+        cmd = _字节(self.cmd)
+        msg = _字节(self.msg)
+        body = _字节(self.body)
         self.头.cmd_len = len(cmd)
         self.头.msg_len = len(msg)
         self.头.body_len = len(body)
@@ -145,18 +149,22 @@ class 帧会话:
     def 已连接(self):
         return self.stream is not None
 
-    def 连接(self):
-        """连接 control.sock（发包用）。"""
+    def 连接(self, 超时=5.0):
+        """连接 control.sock（发包用）。带超时，不无限期卡死（QQ 端连接队列堵时会阻塞）。"""
         路 = self._找socket("control.sock")
         套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        套.settimeout(超时)
         套.connect(路)
+        套.settimeout(None)
         self.stream = 套
 
-    def 连接recv(self):
+    def 连接recv(self, 超时=5.0):
         """连接 recv.sock（收包/应答用）。**必须单独接** —— 上行/应答全走它。"""
         路 = self._找socket("recv.sock")
         套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        套.settimeout(超时)
         套.connect(路)
+        套.settimeout(None)
         self.recv流 = 套
 
     def 发送(self, 帧):
