@@ -276,9 +276,16 @@ class 浏览器:
         self.命令("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y,
                                               "deltaX": 0, "deltaY": dy})
 
-    def 截屏(self, 路径):
-        r = self.命令("Page.captureScreenshot", {"format": "png"})
+    def 截屏(self, 路径, 类型="png", 质量=None, 裁剪=None):
+        """page.screenshot：整页或区域(裁剪={x,y,width,height})截图。类型 png/jpeg。"""
         import base64
+        参 = {"format": 类型}
+        if 类型 == "jpeg" and 质量:
+            参["quality"] = int(质量)
+        if 裁剪:
+            参["clip"] = {"x": 裁剪["x"], "y": 裁剪["y"],
+                         "width": 裁剪["width"], "height": 裁剪["height"], "scale": 1}
+        r = self.命令("Page.captureScreenshot", 参)
         with open(路径, "wb") as f:
             f.write(base64.b64decode(r.get("data") or ""))
         return 路径

@@ -291,7 +291,80 @@ def 直播间们(资料, cookie文件="", 有头=False):
         return {"ok": False, "说明": str(e)[:200]}
 
 
-def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False):
+_JS视频基本 = r"""
+(() => {
+  const v = [...document.querySelectorAll('video')]
+    .filter((x) => x.getBoundingClientRect().width > 200)
+    .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+  const 数 = (s) => { const e = document.querySelector(s); return e ? String(e.innerText || '').replace(/\s+/g, ' ').trim() : ''; };
+  if (!v) return null;
+  const r = v.getBoundingClientRect();
+  return { 时长: Number(v.duration || 0), 宽: Math.round(r.width), 高: Math.round(r.height),
+    x: Math.round(r.x), y: Math.round(r.y),
+    作者: 数('[data-e2e="video-player-nickname"]') || 数('[data-e2e="feed-video-nickname"]'),
+    文案: 数('[data-e2e="video-desc"]').slice(0, 300) };
+})()
+"""
+
+
+def _跳帧JS(t):
+    return (
+        "(async (t) => {"
+        "const v=[...document.querySelectorAll('video')].filter((x)=>x.getBoundingClientRect().width>200)"
+        ".sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];"
+        "if(!v)return;v.pause();"
+        "await new Promise((r)=>{let done=false;const 收=()=>{if(!done){done=true;r();}};"
+        "v.addEventListener('seeked',收,{once:true});v.currentTime=t;setTimeout(收,2500);});"
+        "await new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)));"
+        "})(%s)" % json.dumps(t))
+
+
+def 抽帧(资料, 作品id, cookie文件="", 帧张数=4, 质量=70, 帧目录="/tmp", 有头=False):
+    """把一条作品采样成几张画面（看懂视频）。只读截图，安全。"""
+    帧张数 = max(2, min(8, int(帧张数)))
+    质量 = max(40, min(90, int(质量)))
+    出 = {"ok": False, "作品id": 作品id, "帧们": []}
+    if not str(作品id or "").isdigit() or not (10 <= len(str(作品id)) <= 30):
+        return {**出, "说明": "缺 --作品（作品 id，一串数字）"}
+    try:
+        页器 = cdp.浏览器(资料目录=资料, headless=not 有头, UA=UA)
+    except Exception as e:                                        # noqa: BLE001
+        return {**出, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+        页器.等(7)
+        基本 = 页器.求值(_JS视频基本)
+        if not 基本:
+            raise RuntimeError("页面上没有可截的视频元素（图文/直播/广告位？）")
+        出["作者"] = 基本.get("作者")
+        出["文案"] = 基本.get("文案")
+        出["时长"] = round(float(基本.get("时长") or 0))
+        if not (float(基本.get("时长") or 0) >= 1):
+            raise RuntimeError("读不到视频时长（%s）" % 基本.get("时长"))
+        边 = {"x": 基本["x"], "y": 基本["y"],
+              "width": max(80, 基本["宽"] - 90), "height": max(80, 基本["高"] - 110)}
+        出["裁剪"] = 边
+        for i in range(帧张数):
+            秒 = round(float(基本["时长"]) * (0.08 + 0.84 * (i / max(1, 帧张数 - 1))) * 10) / 10
+            try:
+                页器.求值(_跳帧JS(秒), awaitPromise=True, 到超时=10)
+            except Exception:                                    # noqa: BLE001
+                pass
+            页器.等(0.35)
+            路 = os.path.join(帧目录, "抖音帧_%s_%d.jpg" % (作品id, i + 1))
+            页器.截屏(路, 类型="jpeg", 质量=质量, 裁剪=边)
+            出["帧们"].append({"路": 路, "秒": 秒, "宽": 边["width"], "高": 边["height"]})
+        出["ok"] = len(出["帧们"]) > 0
+        出["说明"] = "抽了 %d 帧" % len(出["帧们"])
+    except Exception as e:                                        # noqa: BLE001
+        出["说明"] = str(e)[:200]
+    finally:
+        页器.关()
+    return 出
+
+
+def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False,
+        作品="", 张=4, 质量=70, 到=""):
     if 模式 == "看":
         return 看(资料, cookie文件, 有头)
     if 模式 == "下一条":
@@ -300,6 +373,8 @@ def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最�
         return 自动刷(资料, cookie文件, 条数=条数, 最短秒=最短秒, 最长秒=最长秒, 有头=有头)
     if 模式 == "直播间们":
         return 直播间们(资料, cookie文件, 有头)
+    if 模式 == "抽帧":
+        return 抽帧(资料, 作品, cookie文件, 帧张数=张 or 4, 质量=质量 or 70, 帧目录=到 or "/tmp", 有头=有头)
     return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
             "看/下一条/自动刷/直播间们 已可用" % 模式}
 
@@ -313,13 +388,18 @@ def main(argv=None):
     a.add_argument("--条数", type=int, default=10)
     a.add_argument("--最短秒", type=float, default=5)
     a.add_argument("--最长秒", type=float, default=20)
+    a.add_argument("--作品", default="")
+    a.add_argument("--张", type=int, default=4)
+    a.add_argument("--质量", type=int, default=70)
+    a.add_argument("--到", default="/tmp")
     g = a.add_mutually_exclusive_group(required=True)
-    for m in ("看", "下一条", "自动刷", "直播间们"):
+    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧"):
         g.add_argument("--" + m, action="store_true")
     o = a.parse_args(argv)
-    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们") if getattr(o, m))
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧") if getattr(o, m))
     答 = 干活(o.profile, 模式, cookie文件=o.cookie,
-             次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头)
+             次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头,
+             作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到)
     print(json.dumps(答, ensure_ascii=False, indent=1))
     sys.exit(0 if 答.get("ok") else 1)
 
