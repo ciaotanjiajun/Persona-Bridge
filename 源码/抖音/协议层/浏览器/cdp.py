@@ -148,6 +148,8 @@ class 浏览器:
         self.资料目录 = 资料目录
         self.端口 = _空闲端口()
         self._id = 0
+        self._事件s = []          # 捕获的 CDP 事件（网络请求/响应回执）
+        self._抓 = set()          # 要捕获的事件 method 名
         self._ws = None
         self._进程 = None
         os.makedirs(资料目录, exist_ok=True)
@@ -216,6 +218,9 @@ class 浏览器:
                 if "error" in 消:
                     raise RuntimeError("%s 失败：%s" % (method, 消["error"]))
                 return 消.get("result")
+            m = 消.get("method")
+            if m in self._抓:
+                self._事件s.append(消)
 
     # ---- 高层封装（对应 puppeteer 的 page.*）----
     def 导航(self, url, 到超时=60):
@@ -312,6 +317,39 @@ class 浏览器:
 
     def 等(self, 秒):
         time.sleep(秒)
+
+    def 抓网络(self):
+        """开网络事件捕获（请求/响应），供 点赞/评论 等写操作核接口回执。"""
+        self._抓 = {"Network.requestWillBeSent", "Network.responseReceived"}
+        self._事件s = []
+        self.命令("Network.enable")
+
+    def 泵(self):
+        """把 WS 里已缓冲的事件读进 _事件s（发个轻量命令顺带 drain 一下）。"""
+        try:
+            self.命令("Runtime.evaluate", {"expression": "1", "returnByValue": True})
+        except Exception:                                        # noqa: BLE001
+            pass
+        return self._事件s
+
+    def 取事件(self):
+        出 = self._事件s
+        self._事件s = []
+        return 出
+
+    def 响应体(self, requestId):
+        try:
+            r = self.命令("Network.getResponseBody", {"requestId": requestId})
+        except Exception:                                        # noqa: BLE001
+            return ""
+        b = r.get("body") or ""
+        if r.get("base64Encoded"):
+            import base64
+            try:
+                return base64.b64decode(b).decode("utf-8", "replace")
+            except Exception:                                    # noqa: BLE001
+                return ""
+        return b
 
     # ---- 收尾 ----
     def 关(self):

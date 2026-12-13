@@ -291,6 +291,169 @@ def 直播间们(资料, cookie文件="", 有头=False):
         return {"ok": False, "说明": str(e)[:200]}
 
 
+_JS按钮位 = r"""
+(() => {
+  const 选 = arguments[0];
+  return null;
+})()
+"""
+_JS找按钮 = """
+(() => {
+  const 选 = %s;
+  const 见 = [...document.querySelectorAll('[data-e2e="'+选+'"]')]
+    .find((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; });
+  if (!见) return null;
+  const r = 见.getBoundingClientRect();
+  return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2),
+    态: 见.getAttribute('data-e2e-state') || '' };
+})()
+"""
+_JS互动态 = r"""
+(() => {
+  const 挑 = (e2e) => {
+    const 们 = [...document.querySelectorAll('[data-e2e="'+e2e+'"]')];
+    const 见 = 们.find((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; });
+    return 见 ? { 态: 见.getAttribute('data-e2e-state') || '', 文字: String(见.innerText||'').replace(/\s+/g,' ').trim().slice(0,12) } : null;
+  };
+  return { 赞: 挑('video-player-digg'), 藏: 挑('video-player-collect') };
+})()
+"""
+_JS当前作品 = """
+(() => { const c = document.querySelector('[data-e2e="feed-active-video"]');
+  return c ? String(c.getAttribute('data-e2e-vid') || '') : ''; })()
+"""
+
+
+def 拟人点击(页器, x, y):
+    import random
+    抖 = lambda: (random.random() - 0.5) * 6
+    try: 页器.移(x + 抖() * 4, y + 抖() * 4, 步=8)
+    except Exception: pass                     # noqa: BLE001
+    页器.等(0.12 + random.random() * 0.2)
+    try:
+        页器.命令("Input.dispatchMouseEvent", {"type": "mousePressed", "x": int(x), "y": int(y), "button": "left", "clickCount": 1})
+        页器.等(0.07 + random.random() * 0.09)
+        页器.命令("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": int(x), "y": int(y), "button": "left", "clickCount": 1})
+    except Exception:                        # noqa: BLE001
+        pass
+
+
+def 读互动态(页器):
+    try:
+        return 页器.求值(_JS互动态) or {}
+    except Exception:                        # noqa: BLE001
+        return {}
+
+
+def 打开可互动(页器, 作品id):
+    if str(作品id or "").isdigit() and 10 <= len(str(作品id)) <= 30:
+        页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+    else:
+        页器.导航(推荐页, 到超时=60)
+    等就绪(页器, 20)
+    页器.等(3)
+    try:
+        卡 = 页器.求值(_JS当前作品) or ""
+    except Exception:                        # noqa: BLE001
+        卡 = ""
+    return {"作品id": 卡, "和预期一致": (not 作品id) or 卡 == str(作品id)}
+
+
+def 点互动(页器, 哪个, 想开):
+    """点赞/收藏。用 Network 回执核 status_code + is_digg/action。"""
+    是赞 = 哪个 == "赞"
+    按钮 = "video-player-digg" if 是赞 else "video-player-collect"
+    接口 = "/commit/item/digg/" if 是赞 else "/aweme/collect/"
+    想 = 1 if 想开 else 0
+    页器.抓网络()
+    结果 = {"ok": False, "说明": "没点到"}
+    for 次 in range(1, 4):
+        try:
+            位 = 页器.求值(_JS找按钮 % json.dumps(按钮))
+        except Exception:                    # noqa: BLE001
+            位 = None
+        if not 位:
+            结果 = {"ok": False, "说明": "页面上没有可点的「%s」按钮" % 哪个}
+            break
+        页器.取事件()
+        拟人点击(页器, 位["x"], 位["y"])
+        # 等回执：反复泵（发轻量命令 drain 事件）最多 10×0.7s
+        请求体, 回执 = "", None
+        for _ in range(10):
+            页器.等(0.7)
+            evs = 页器.泵()
+            for e in evs:
+                m = e.get("method"); p2 = e.get("params") or {}
+                if m == "Network.requestWillBeSent":
+                    u = ((p2.get("request") or {}).get("url") or "")
+                    if 接口 in u:
+                        请求体 = (p2.get("request") or {}).get("postData") or ""
+                elif m == "Network.responseReceived":
+                    u = ((p2.get("response") or {}).get("url") or "")
+                    if 接口 in u:
+                        body = 页器.响应体(p2.get("requestId") or "")
+                        try:
+                            回执 = json.loads(body) if body else {"_空": True}
+                        except Exception:    # noqa: BLE001
+                            回执 = {"_解析失败": True}
+            if 回执 is not None:
+                break
+        页器.取事件()
+        if 回执 is None:
+            结果 = {"ok": False, "第几次": 次, "说明": "第 %d 次点击没发出请求（先点是聚焦），再点一次" % 次}
+            页器.等(0.6)
+            continue
+        码 = 回执.get("status_code", 回执.get("statusCode"))
+        if 码 is not None and int(码) != 0:
+            结果 = {"ok": False, "第几次": 次, "回执": 回执, "说明": "接口回了 status_code=%s" % 码}
+            break
+        import re
+        m2 = re.search(r"(?:^|&)(?:type|action)=(\d)", 请求体)
+        发了值 = int(m2.group(1)) if m2 else None
+        try:
+            态 = 页器.求值(_JS找按钮 % json.dumps(按钮)) or {}
+        except Exception:                    # noqa: BLE001
+            态 = {}
+        if 是赞:
+            成了 = (回执.get("is_digg") is not None and int(回执["is_digg"]) == 想)
+        else:
+            成了 = (发了值 == 想)
+        if 成了:
+            结果 = {"ok": True, "第几次": 次, "发了": 发了值, "状态": (态 or {}).get("态", ""),
+                    "回执": 回执, "说明": ("已" if 想 else "已取消") + 哪个}
+            break
+        结果 = {"ok": False, "第几次": 次, "发了": 发了值, "状态": (态 or {}).get("态", ""), "回执": 回执,
+                "说明": ("网页端取消不了赞：按钮只发 type=1（连点也不切）" if (是赞 and 想 == 0 and 发了值 == 1)
+                       else "这次发的是 %s，不是想要的动作，再点一次" % 发了值)}
+        if 是赞 and 想 == 0 and 发了值 == 1:
+            break
+        页器.等(1)
+    return 结果
+
+
+def 互动(资料, 哪个, 想开, 作品id="", cookie文件="", 有头=False):
+    中文 = {"点赞": ("赞", True), "取消赞": ("赞", False), "收藏": ("藏", True), "取消收藏": ("藏", False)}[哪个]
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            页器.关()
+            return {"ok": False, "没登录": True, "说明": "浏览器里没登录——先跑扫码登录", "原样": 登录者}
+        落 = 打开可互动(页器, 作品id)
+        if 作品id and not 落["和预期一致"]:
+            页器.关()
+            return {"ok": False, "说明": "打开的不是指定作品（当前 %s）" % (落.get("作品id") or "空"), "想要": 作品id}
+        答 = 点互动(页器, 中文[0], 中文[1])
+        态 = 读互动态(页器)
+        页器.关()
+        return {**答, "登录": 登录者.get("昵称", ""), "作品id": 落.get("作品id"), "现在": 态}
+    except Exception as e:                                        # noqa: BLE001
+        页器.关()
+        return {"ok": False, "说明": str(e)[:200]}
+
+
 _JS视频基本 = r"""
 (() => {
   const v = [...document.querySelectorAll('video')]
@@ -375,6 +538,8 @@ def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最�
         return 直播间们(资料, cookie文件, 有头)
     if 模式 == "抽帧":
         return 抽帧(资料, 作品, cookie文件, 帧张数=张 or 4, 质量=质量 or 70, 帧目录=到 or "/tmp", 有头=有头)
+    if 模式 in ("点赞", "取消赞", "收藏", "取消收藏"):
+        return 互动(资料, 模式, 模式 in ("点赞", "收藏"), 作品id=作品, cookie文件=cookie文件, 有头=有头)
     return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
             "看/下一条/自动刷/直播间们 已可用" % 模式}
 
@@ -393,10 +558,10 @@ def main(argv=None):
     a.add_argument("--质量", type=int, default=70)
     a.add_argument("--到", default="/tmp")
     g = a.add_mutually_exclusive_group(required=True)
-    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧"):
+    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏"):
         g.add_argument("--" + m, action="store_true")
     o = a.parse_args(argv)
-    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧") if getattr(o, m))
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏") if getattr(o, m))
     答 = 干活(o.profile, 模式, cookie文件=o.cookie,
              次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头,
              作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到)
