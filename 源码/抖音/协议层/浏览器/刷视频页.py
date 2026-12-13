@@ -833,8 +833,289 @@ def 删评论动作(资料, 作品id, 话, cookie文件="", 有头=False):
         页器.关()
 
 
+_JS找作者sec = r"""
+(() => {
+  const 见 = [...document.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') || '');
+  for (const h of 见) { const m = /\/user\/(MS4w[A-Za-z0-9_-]{20,})/.exec(h); if (m) return m[1]; }
+  return '';
+})()
+"""
+
+
+def 找作者sec(页器):
+    try:
+        return 页器.求值(_JS找作者sec) or ""
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
+def 点关注(页器, 想关注):
+    """关注/取关。用 Network 回执核 follow_status + 刷新看按钮落地。只认用户主页 button.semi-button。"""
+    页器.抓网络()
+    记 = {"回执": None}
+
+    def 读按钮():
+        return 页器.求值(r"""
+        (() => {
+          const 钮 = [...document.querySelectorAll('button.semi-button')]
+            .filter((e) => /^(关注|已关注|互相关注|回关)$/.test(String(e.textContent||'').trim()))
+            .map((e) => { const r = e.getBoundingClientRect(); return { e, r }; })
+            .filter((x) => x.r.width > 30 && x.r.height > 12);
+          if (!钮.length) return null;
+          const r = 钮[0].r;
+          return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2), 文字: String(钮[0].e.textContent||'').trim() };
+        })()
+        """)
+
+    前 = 读按钮()
+    for _ in range(12):
+        页器.等(1)
+        再 = 读按钮()
+        if 再 and 前 and 再.get("文字") == 前.get("文字"):
+            前 = 再
+            break
+        前 = 再 or 前
+    if not 前:
+        return {"ok": False, "说明": "页面上没有「关注」按钮（不在用户主页/没登录/改版）"}
+    已 = bool(__import__("re").search(r"^(已关注|互相关注|回关)$", 前.get("文字") or ""))
+    if 已 == bool(想关注) and 已:
+        return {"ok": True, "之前": 前.get("文字"), "说明": "本来就关注着，没动"}
+    if not 想关注 and not 已:
+        return {"ok": True, "之前": 前.get("文字"), "说明": "本来就没关注，没动"}
+
+    页器.取事件()
+    拟人点击(页器, 前["x"], 前["y"])
+    页器.等(1.2)
+    确认 = 页器.求值(r"""
+    (() => {
+      const 候 = [...document.querySelectorAll('button,div,span')]
+        .filter((e) => /^(取消关注|不再关注|确定|确认)$/.test(String(e.textContent||'').trim()))
+        .map((e) => ({ e, r: e.getBoundingClientRect() }))
+        .filter((x) => x.r.width > 20 && x.r.width < 200 && x.r.height > 12);
+      if (!候.length) return null;
+      const r = 候[0].r; return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+    })()
+    """)
+    if 确认:
+        拟人点击(页器, 确认["x"], 确认["y"])
+        页器.等(1.2)
+
+    回执 = None
+    for _ in range(12):
+        页器.等(0.7)
+        for e in 页器.泵():
+            if e.get("method") == "Network.responseReceived":
+                p = e.get("params") or {}
+                u = ((p.get("response") or {}).get("url") or "")
+                if "/commit/follow/user/" in u:
+                    body = 页器.响应体(p.get("requestId") or "")
+                    try:
+                        回执 = __import__("json").loads(body) if body else {"_空": True}
+                    except Exception:                             # noqa: BLE001
+                        回执 = {"_解析失败": True}
+        if 回执 is not None:
+            break
+    页器.取事件()
+    后 = 读按钮()
+    后文字 = (后 or {}).get("文字", "")
+    if 回执 is None:
+        return {"ok": False, "之前": 前.get("文字"), "之后": 后文字, "说明": "点了但没有 follow 接口回执（可能被浮层挡住）"}
+    状态码 = 回执.get("status_code", 回执.get("statusCode"))
+    成了 = (状态码 is not None and int(状态码) == 0 and int(回执.get("follow_status", -1)) == (1 if 想关注 else 0))
+    if 成了:
+        页器.导航(页器.求值("location.href") or "", 到超时=60)
+        页器.等(10)
+        刷后 = 读按钮() or {}
+        刷后文字 = 刷后.get("文字", "")
+        落地 = (bool(__import__("re").search(r"^(已关注|互相关注|回关)$", 刷后文字)) == bool(想关注))
+        if not 落地:
+            return {"ok": False, "之前": 前.get("文字"), "之后": 后文字, "刷新后": 刷后文字, "回执": 回执, "落地": False,
+                    "说明": "接口回了 follow_status=%s、按钮也变了，但刷新后又回到「%s」——抖音收下没落地（静默风控）"
+                    % (回执.get("follow_status"), 刷后文字)}
+    return {"ok": 成了, "之前": 前.get("文字"), "之后": 后文字, "回执": 回执,
+            "说明": ("关注上了（follow_status=1）" if (成了 and 想关注) else
+                     "取关好了（follow_status=0）" if 成了 else
+                     "接口回执不对（status_code=%s follow_status=%s）" % (状态码, 回执.get("follow_status")))}
+
+
+def 关注动作(资料, 作品id="", 用户sec="", 想关注=True, cookie文件="", 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头, 高=2400)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            return {"ok": False, "没登录": True, "说明": "没登录——先扫码登录"}
+        sec = 用户sec
+        if not sec and 作品id:
+            页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+            等就绪(页器, 20)
+            页器.等(3)
+            sec = 找作者sec(页器)
+        if not sec:
+            return {"ok": False, "说明": "没给出 --用户 sec_uid，也没从作品页找到作者（要 --用户 或 --作品）"}
+        页器.导航("https://www.douyin.com/user/" + str(sec), 到超时=60)
+        等就绪(页器, 20)
+        页器.等(4)
+        答 = 点关注(页器, 想关注)
+        return {**答, "sec_uid": sec, "登录": 登录者.get("昵称", "")}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
+def 发视频弹幕(页器, 话):
+    """视频弹幕：danmaku-container 输入框 + 「发送」叶子按钮。回读靠弹幕层飘过的文字（弱）。"""
+    位 = 页器.求值(r"""
+    (() => {
+      const 输们 = [...document.querySelectorAll('[data-e2e="danmaku-container"] input, [data-e2e="danmaku-container"] [contenteditable="true"]')]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 40 && r.height > 8; });
+      const 输 = 输们.find((e) => /弹幕/.test(String(e.getAttribute('placeholder')||e.getAttribute('data-placeholder')||''))) || 输们[0];
+      if (!输) return null;
+      输.setAttribute('data-弹用框','1');
+      const r = 输.getBoundingClientRect();
+      return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+    })()
+    """)
+    if not 位:
+        return {"ok": False, "说明": "这个页面没有弹幕输入框（推荐流/作品页才有；直播间走直播弹幕）"}
+    拟人点击(页器, 位["x"], 位["y"])
+    页器.等(0.4)
+    页器.打字(str(话).replace("\n", " "))
+    页器.等(0.6)
+    进了 = 页器.求值(r"""(() => { const e=document.querySelector('[data-弹用框="1"]'); return e?String(e.value!==undefined?e.value:e.innerText||''):''; })()""") or ""
+    if not str(进了).strip():
+        return {"ok": False, "发出": False, "说明": "字没进弹幕框（可能被风控拦了）"}
+    钮 = 页器.求值(r"""
+    (() => {
+      const 容 = document.querySelector('[data-e2e="danmaku-container"]');
+      if (!容) return null;
+      const 钮们 = [...容.querySelectorAll('div,button,span')]
+        .filter((e) => /^发送$/.test(String(e.textContent||'').trim()))
+        .map((e) => ({ e, r: e.getBoundingClientRect() }))
+        .filter((x) => x.r.width > 20 && x.r.width < 160 && x.r.height > 10)
+        .sort((a,b) => (a.e.childElementCount - b.e.childElementCount) || (a.r.width - b.r.width));
+      if (!钮们.length) return null;
+      const r = 钮们[0].r; return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+    })()
+    """)
+    if 钮:
+        拟人点击(页器, 钮["x"], 钮["y"])
+    else:
+        页器.回车()
+    页器.等(1.2)
+    还在 = 页器.求值(r"""(() => { const e=document.querySelector('[data-弹用框="1"]'); return String(e?(e.value!==undefined?e.value:e.innerText||''):'').trim().length>0; })()""")
+    if 还在 and 钮:
+        拟人点击(页器, 钮["x"], 钮["y"])
+    要 = " ".join(str(话).split())
+    _JS读到 = r"""((t) => { const 框=document.querySelector('[data-弹用框="1"]'); return [...document.querySelectorAll('*')].some((e)=>{ if(e.childElementCount) return false; if(框&&(e===框||框.contains(e))) return false; return String(e.textContent||'').replace(/\s+/g,' ').trim()===t; }); })( DESCRIBE )""".replace("DESCRIBE", __import__("json").dumps(" ".join(str(话).split())))
+    读到 = False
+    for _ in range(10):
+        页器.等(1)
+        读到 = bool(页器.求值(_JS读到))
+        if 读到:
+            break
+    空 = 页器.求值(r"""(() => { const e=document.querySelector('[data-弹用框="1"]'); const v=e?String(e.value!==undefined?e.value:e.innerText||''):''; return v.replace(/[\u200b\s]/g,'').length; })()""")
+    验 = (not 读到) and 要人验证(页器)
+    return {"ok": 读到, "发出": 读到, "回读": 读到, "输入框剩余": 空, "要人验证": 验,
+            "说明": ("弹幕层回读到了" if 读到 else
+                     ("抖音要二次验证，弹幕没发出去" if 验 else
+                      ("输入框已清空但弹幕层没回读到（弹幕飘走了）结果不明" if 空 == 0 else "字还在框里没发出去")))}
+
+
+def 弹幕动作(资料, 作品id="", 话="", cookie文件="", 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头, 高=2400)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            return {"ok": False, "没登录": True, "说明": "没登录——先扫码登录"}
+        if str(作品id or "").isdigit() and 10 <= len(str(作品id)) <= 30:
+            页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+        else:
+            页器.导航(推荐页, 到超时=60)
+        等就绪(页器, 20)
+        页器.等(3)
+        return {**发视频弹幕(页器, 话), "登录": 登录者.get("昵称", "")}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
+_JS读直播 = r"""
+(() => {
+  const 列 = document.querySelector('.webcast-chatroom___list');
+  const 行们 = 列 ? [...列.querySelectorAll('.webcast-chatroom___item')] : [];
+  const 输 = [...document.querySelectorAll('div.zone-container[contenteditable="true"], [contenteditable="true"]')]
+    .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 60; })
+    .map((e) => ({ e, r: e.getBoundingClientRect() }))[0];
+  return {
+    房主: String((document.querySelector('[data-e2e="live-room-nickname"]')||{}).innerText || '').trim(),
+    聊天行数: 行们.length,
+    头几行: 行们.slice(-5).map((e) => String(e.innerText||'').replace(/\s+/g,' ').trim()).filter(Boolean),
+    有输入框: !!输,
+    输入框位: 输 ? { x: Math.round(输.r.x+输.r.width/2), y: Math.round(输.r.y+输.r.height/2) } : null,
+  };
+})()
+"""
+
+
+def 读直播(页器):
+    try:
+        return 页器.求值(_JS读直播) or {}
+    except Exception:                                             # noqa: BLE001
+        return {}
+
+
+def 直播弹幕动作(资料, 房间, 话, cookie文件="", 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, "https://live.douyin.com/" + str(房间), cookie文件, 有头, 高=2400)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            return {"ok": False, "没登录": True, "说明": "没登录——先扫码登录"}
+        状 = 读直播(页器)
+        for _ in range(30):
+            if 状.get("有输入框"):
+                break
+            页器.等(1)
+            状 = 读直播(页器)
+        if not 状.get("有输入框"):
+            return {"ok": False, "说明": "直播间没有弹幕输入框（没登录/未开播/改版）"}
+        拟人点击(页器, 状["输入框位"]["x"], 状["输入框位"]["y"])
+        页器.等(0.4)
+        页器.打字(str(话).replace("\n", " "))
+        页器.等(0.6)
+        进了 = 页器.求值(r"""(() => { const e=[...document.querySelectorAll('[contenteditable="true"]')].filter((x)=>x.getBoundingClientRect().width>60)[0]; return e?String(e.innerText||''):''; })()""") or ""
+        if not str(进了).strip():
+            return {"ok": False, "发出": False, "说明": "字没进直播间弹幕框（可能被风控/要绑手机）"}
+        页器.回车()
+        要 = " ".join(str(话).split())
+        读到 = False
+        尾行 = []
+        for _ in range(12):
+            页器.等(1)
+            后 = 读直播(页器)
+            尾行 = 后.get("头几行") or []
+            读到 = any(要 in x for x in 尾行)
+            if 读到:
+                break
+        验 = (not 读到) and 要人验证(页器)
+        return {"ok": 读到, "发出": 读到, "回读": 读到, "要人验证": 验, "聊天尾几行": 尾行, "房主": 状.get("房主"),
+                "说明": ("聊天列表回读到了" if 读到 else
+                         ("抖音要二次验证，弹幕没发出去" if 验 else "聊天列表没回读到——弹幕刷得快/要审核，结果不明"))}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
 def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False,
-        作品="", 张=4, 质量=70, 到="", 文字=""):
+        作品="", 张=4, 质量=70, 到="", 文字="", 用户="", 房间=""):
     if 模式 == "看":
         return 看(资料, cookie文件, 有头)
     if 模式 == "下一条":
@@ -851,6 +1132,12 @@ def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最�
         return 评论(资料, 作品, 文字, cookie文件=cookie文件, 有头=有头)
     if 模式 == "删评论":
         return 删评论动作(资料, 作品, 文字, cookie文件=cookie文件, 有头=有头)
+    if 模式 in ("关注", "取关"):
+        return 关注动作(资料, 作品id=作品, 用户sec=用户, 想关注=(模式 == "关注"), cookie文件=cookie文件, 有头=有头)
+    if 模式 == "弹幕":
+        return 弹幕动作(资料, 作品id=作品, 话=文字, cookie文件=cookie文件, 有头=有头)
+    if 模式 == "直播弹幕":
+        return 直播弹幕动作(资料, 房间=房间, 话=文字, cookie文件=cookie文件, 有头=有头)
     return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
             "看/下一条/自动刷/直播间们 已可用" % 模式}
 
@@ -869,14 +1156,16 @@ def main(argv=None):
     a.add_argument("--质量", type=int, default=70)
     a.add_argument("--到", default="/tmp")
     a.add_argument("--文字", default="")
+    a.add_argument("--用户", default="")
+    a.add_argument("--房间", default="")
     g = a.add_mutually_exclusive_group(required=True)
-    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论"):
+    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕"):
         g.add_argument("--" + m, action="store_true")
     o = a.parse_args(argv)
-    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论") if getattr(o, m))
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕") if getattr(o, m))
     答 = 干活(o.profile, 模式, cookie文件=o.cookie,
              次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头,
-             作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到, 文字=o.文字)
+             作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到, 文字=o.文字, 用户=o.用户, 房间=o.房间)
     print(json.dumps(答, ensure_ascii=False, indent=1))
     sys.exit(0 if 答.get("ok") else 1)
 
