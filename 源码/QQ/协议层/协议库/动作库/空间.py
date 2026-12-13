@@ -44,10 +44,12 @@ def _base64(数据):
 
 
 def _凭据(原):
-    """走 换cookie罐（ptlogin2 换 cookie 罐）拿 p_skey + bkn + 完整 cookie 串。
+    """拿 qzone p_skey + bkn + **正确 cookie 串**。
 
-    关键：网页接口（emotion_cgi 系）要**完整 cookie**（含 skey/p_uin/uin），只给 p_skey 会被
-    判「请先登录空间」(subcode=-4001)。NRM qzone.ts 用 cookieToString(完整罐) —— 这里对齐。
+    铁证（手动 curl 实测）：emotion_cgi 系接口要的 cookie 是
+    `p_skey=<p_skey>; uin=o<uin>; p_uin=o<uin>`（uin/p_uin 带 `o` 前缀，**不要**假的同值 skey）。
+    写成 `p_skey; skey=p_skey; uin=<uin>`（无 o）会被判 `-3000 请先登录空间 subcode=-4001`！
+    p_skey 来自 `域密钥(0x102A_0)` 就够（不需要 /jump 三件套）。
     """
     g = 原.调("换cookie罐", {"域名": "qzone.qq.com"}) or {}
     罐 = g.get("罐") or {}
@@ -55,8 +57,9 @@ def _凭据(原):
     if not p_skey:
         raise RuntimeError("拿不到 qzone.qq.com 的 p_skey")
     bkn = 原.调("算令牌", {"skey": p_skey})
-    uin = 原.调("取自己账号") or ""
-    串 = g.get("串") or _拼cookie(罐)      # 完整 cookie 串（含 skey/p_uin/uin）
+    uin = str(原.调("取自己账号") or "")
+    # 正确 cookie：p_skey + uin=o / p_uin=o（o 前缀是登录态被认的关键）
+    串 = "p_skey=%s; uin=o%s; p_uin=o%s" % (p_skey, uin, uin)
     return {"p_skey": p_skey, "bkn": bkn, "uin": uin, "域": "qzone.qq.com", "串": 串, "罐": 罐}
 
 
@@ -91,9 +94,9 @@ def _解析qzone(回, 文本=""):
 
 def _请求头(凭据, uin=None, 来源=None):
     uin = uin or 凭据.get("uin")
-    # 优先用完整 cookie 串（含 skey/p_uin/uin），没有才退回 p_skey+p_uin
-    串 = 凭据.get("串") or ("p_skey=%s; p_uin=%s; uin=%s; skey=%s"
-                          % (凭据.get("p_skey"), uin, uin, 凭据.get("p_skey")))
+    # cookie 必须 p_skey + uin=o/p_uin=o（o 前缀是登录态被认的关键，别用假同值 skey）
+    串 = 凭据.get("串") or ("p_skey=%s; uin=o%s; p_uin=o%s"
+                          % (凭据.get("p_skey"), uin, uin))
     头 = {
         "Cookie": 串,
         "User-Agent": _WEB_UA,
@@ -141,9 +144,10 @@ def 发说说(原, params):
     回 = r.get("数据") or {}
     if 回.get("code"):
         return _错(回.get("code"), "发布被拒：code=%s %s" % (回.get("code"), 回.get("message")))
-    tid = 回.get("tid") or ""
+    # tid 在 t1_tid（发布回包顶层没有 tid 字段，真机实测），兜底才看 tid
+    tid = 回.get("t1_tid") or 回.get("tid") or ""
     if not tid:
-        return _错(1500, "发布失败：响应里没有 tid，多半是被内容审核挡了")
+        return _错(1500, "发布失败：响应里没有 tid/t1_tid，多半是被内容审核挡了")
     return _好({"tid": tid, "content": 内容})
 
 
@@ -276,17 +280,19 @@ def 说说列表(原, params):
             参["need_private_comment"] = "1"
         return 口 + ("&" if "?" in 口 else "?") + _urlenc_join(参)
     last = 1500
+    # 主路由常 -10000 限流 → 切备用路由 user.qzone→taotao.qq.com（实测备用 code:0 出真数据）
     for 口, fmt in ((列表口, "jsonp"), (列表口备, "json")):
-        r = 原.调("取网页", {"址": _址(口, fmt), "体": None, "头": _请求头(凭据), "超时": 20, "原文": True})
+        r = 原.调("取网页", {"址": _址(口, fmt), "体": None,
+                            "头": _请求头(凭据), "超时": 20, "原文": True})
         if r.get("码") != 200:
             last = 1500
             continue
         回 = _解析qzone({}, r.get("原文") or "")
         if not 回.get("code"):
-            return _好(回.get("data") or {})
+            return _好(回)          # emotion_cgi 回包 msglist 在顶层，整包返回
         last = 回.get("code")
-        if last != -3000:
-            break          # 非限流/登录错误就别换路由了，直接报
+        if last not in (-3000, -10000):
+            break          # 非登录/非限流错误就别换路由了，直接报
     return _错(last, "说说列表被拒：code=%s（主/备路由都试过）" % last)
 
 
@@ -368,6 +374,7 @@ def 空友评论(原, params):
     "set_qzone_right": 改说说权限,
     "get_qzone_feed": 说说列表,
     "get_qzone_feeds": 说说列表,
+    "get_qzone_msg_list": 说说列表,
     "get_group_album_list": 取群相册,
     "get_qun_album_list": 取群相册,
     "get_qzone_public_feeds": 取空友爱看,
