@@ -44,12 +44,20 @@ class 持久化:
                 发送者 INTEGER, 时间 INTEGER DEFAULT 0, 内容 TEXT, 消息类型 TEXT DEFAULT 'message');
             CREATE TABLE IF NOT EXISTS 请求表 (flag TEXT PRIMARY KEY, kind TEXT NOT NULL, sub_type TEXT DEFAULT '',
                 user_id INTEGER DEFAULT 0, group_id INTEGER DEFAULT 0, comment TEXT DEFAULT '',
-                time INTEGER DEFAULT 0, 状态 TEXT DEFAULT 'pending');
+                time INTEGER DEFAULT 0, 状态 TEXT DEFAULT 'pending',
+                event_type INTEGER DEFAULT 0, operate_trans_info TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS 群名表 (群号 INTEGER PRIMARY KEY, 群名 TEXT, 更新 REAL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS idx_历史_群号 ON 消息历史(群号);
             CREATE INDEX IF NOT EXISTS idx_历史_时间 ON 消息历史(时间);
+            CREATE TABLE IF NOT EXISTS 邀请卡片表 (群号 INTEGER PRIMARY KEY, seq INTEGER, 更新 REAL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS idx_请求_状态 ON 请求表(状态);
         """)
+        # 老库补列（ALTER TABLE 不支持 IF NOT EXISTS，捕获异常静默跳过）
+        for 列, 型 in (("event_type", "INTEGER DEFAULT 0"), ("operate_trans_info", "TEXT DEFAULT ''")):
+            try:
+                conn.execute("ALTER TABLE 请求表 ADD COLUMN %s %s" % (列, 型))
+            except Exception:
+                pass
         conn.commit()
 
     # ------------------------------------------------ 群名
@@ -180,13 +188,13 @@ class 持久化:
             return 出
 
     # ------------------------------------------------ 请求
-    def 存请求(self, flag, kind, sub_type, user_id, group_id, comment, 时间):
+    def 存请求(self, flag, kind, sub_type, user_id, group_id, comment, 时间, event_type=0, operate_trans_info=""):
         if not flag:
             return
         with self._锁:
             if self.db:
-                self.db.execute("INSERT OR REPLACE INTO 请求表(flag,kind,sub_type,user_id,group_id,comment,time,状态) VALUES(?,?,?,?,?,?,?, 'pending')",
-                                (flag, kind or "", sub_type or "", user_id, group_id, comment or "", 时间 or now()))
+                self.db.execute("INSERT OR REPLACE INTO 请求表(flag,kind,sub_type,user_id,group_id,comment,time,状态,event_type,operate_trans_info) VALUES(?,?,?,?,?,?,?, 'pending', ?, ?)",
+                                (flag, kind or "", sub_type or "", user_id, group_id, comment or "", 时间 or now(), event_type or 0, operate_trans_info or ""))
                 self.db.commit()
 
     def 查请求(self, kind, 状态, 条数):
@@ -196,14 +204,15 @@ class 持久化:
                 return []
             if kind:
                 cur = self.db.execute(
-                    "SELECT flag,kind,sub_type,user_id,group_id,comment,time FROM 请求表 WHERE 状态=? AND kind=? ORDER BY time DESC LIMIT ?",
+                    "SELECT flag,kind,sub_type,user_id,group_id,comment,time,event_type,operate_trans_info FROM 请求表 WHERE 状态=? AND kind=? ORDER BY time DESC LIMIT ?",
                     (状态, kind, 条数))
             else:
                 cur = self.db.execute(
-                    "SELECT flag,kind,sub_type,user_id,group_id,comment,time FROM 请求表 WHERE 状态=? ORDER BY time DESC LIMIT ?",
+                    "SELECT flag,kind,sub_type,user_id,group_id,comment,time,event_type,operate_trans_info FROM 请求表 WHERE 状态=? ORDER BY time DESC LIMIT ?",
                     (状态, 条数))
             return [{"flag": r[0], "kind": r[1], "sub_type": r[2], "user_id": r[3],
-                     "group_id": r[4], "comment": r[5], "time": r[6]} for r in cur.fetchall()]
+                     "group_id": r[4], "comment": r[5], "time": r[6],
+                     "event_type": r[7], "operate_trans_info": r[8]} for r in cur.fetchall()]
 
     def 清请求(self, flag, 状态):
         if not flag:
@@ -211,6 +220,31 @@ class 持久化:
         with self._锁:
             if self.db:
                 self.db.execute("UPDATE 请求表 SET 状态=? WHERE flag=?", (状态, flag))
+                self.db.commit()
+
+    # ------------------------------------------------ 邀请卡片（群号 → 真实审批 msgseq）
+    def 存邀请卡片(self, 群号, seq):
+        """卡片 msgseq 落盘：协议端重启后仍能同意待处理的群邀请。"""
+        if not 群号 or not seq:
+            return
+        with self._锁:
+            if self.db:
+                self.db.execute("INSERT OR REPLACE INTO 邀请卡片表(群号,seq,更新) VALUES(?,?,?)",
+                                (int(群号), int(seq), now()))
+                self.db.commit()
+
+    def 取邀请卡片序号(self, 群号):
+        with self._锁:
+            if not self.db:
+                return 0
+            cur = self.db.execute("SELECT seq FROM 邀请卡片表 WHERE 群号=?", (int(群号 or 0),))
+            row = cur.fetchone()
+            return int(row[0]) if row and row[0] else 0
+
+    def 清邀请卡片(self, 群号):
+        with self._锁:
+            if self.db:
+                self.db.execute("DELETE FROM 邀请卡片表 WHERE 群号=?", (int(群号 or 0),))
                 self.db.commit()
 
     def 关闭(self):

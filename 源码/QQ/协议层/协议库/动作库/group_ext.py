@@ -193,36 +193,240 @@ def 群禁言名单(原, params):
 
 # ================================================================ 群申请（0x10c0 / 0x10c8）
 def 群申请列表(原, params):
-    """get_group_system_msg —— 0x10c0_1 FetchGroupRequests。"""
+    """get_group_system_msg —— 0x10C0 FetchGroupRequests（对照 NRM contacts/fetch-group-requests.ts）。
+
+    NRM 要点：
+      · subCommand：main=1，filtered=2（两箱都要查）
+      · 请求体 OidbGroupRequestList{ count:1, field2(cursor):2 }
+      · 两种响应 shape 共用一个函数解：用户字段 #1 可能是 uint32(uin) 也可能是 string(uid)
+        —— 按实际 wire type 判，别硬编码（硬编码会静默丢一半标识）
+      · 条目：1 sequence, 2 eventType(审批时原样回填), 3 state(1=pending),
+              4 group{1 groupUin,2 groupName}, 5 target, 6 invitor, 10 comment, 14 operateTransInfo
+    """
     条数 = params.get("count") or 50
     游标 = params.get("cursor") or 0
+    只要待处理 = bool(params.get("只pending", True))
+    sub = int(params.get("subCommand") or 0)
+    if not sub:
+        sub = 2 if params.get("filtered") else 1
+    保留 = params.get("保留")
+    if 保留 is None:
+        保留 = 1 if params.get("uinForm", True) else 0     # NRM native 路径 = UIN-form
+
     体 = [造.变长(1, 条数)]
     if 游标:
         体.append(造.变长(2, 游标))
-    包 = 造.构造Oidb(0x10c0, 1, 造.拼(*体), 0)
+    包 = 造.构造Oidb(0x10c0, sub, 造.拼(*体), 保留)
     r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
-    if r.get("业务码", 0) == 0:
-        根 = 造.解包(r.get("正文_hex", ""))
-        return _好(_线转字典(根))
-    return _错(r.get("业务码", 1), "群申请列表被拒：%s" % r.get("文案"))
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "群申请列表被拒：%s" % r.get("文案"))
+    根 = 造.解包(r.get("正文_hex", ""))
+
+    def _读人(子):
+        """{1 可能是 uint32(uin) 或 string(uid), 2 name} → (uin, uid, name)。"""
+        if not 子:
+            return 0, "", ""
+        名 = 子.取string(2) or ""
+        u = 子.取varint(1)
+        if u is None:
+            return 0, (子.取string(1) or ""), 名
+        return int(u or 0), "", 名
+
+    转 = []
+    for f in 根.全部字段():
+        if f.get("字段号") != 1 or f.get("类型") not in ("bytes", "msg"):
+            continue
+        条 = 造.解包(f.get("值") or "")
+        if not 条:
+            continue
+        列表类型 = 条.取varint(2) or 0
+        状态 = 条.取varint(3)
+        群 = 条.取子(4)
+        目标uin, 目标uid, 目标名 = _读人(条.取子(5))
+        邀uin, 邀uid, 邀名 = _读人(条.取子(6))
+        # 0x10C0 wire eventType：1=别人申请进群(add)，2/10/22=自己被邀请(invite)
+        # 注意：审批(0x10C8)要回填**同一个 wire 值**，这里不做任何转换
+        if 列表类型 == 1:
+            子类型 = "add"
+        elif 列表类型 in (2, 10, 22):
+            子类型 = "invite"
+        else:
+            子类型 = ""
+        if 只要待处理 and 状态 is not None and int(状态) != 1:
+            continue
+        # uid→uin 补齐（机器侧习惯 user_id 是 uin）
+        if 目标uid.startswith("u_") and not 目标uin:
+            try:
+                u = 原.调("查uin", {"uid": 目标uid})
+                if u:
+                    目标uin = int(u.get("uin") if isinstance(u, dict) else u) or 0
+            except Exception:
+                pass
+        转.append({
+            "sequence": 条.取varint(1) or 0,
+            "event_type": 列表类型,
+            "state": 状态,
+            "filtered": (sub == 2),
+            "sub_type": 子类型,
+            "group_id": (群.取varint(1) if 群 else 0) or 0,
+            "group_name": (群.取string(2) if 群 else "") or "",
+            "user_id": 目标uin or None,
+            "uid": 目标uid,
+            "nickname": 目标名,
+            "invitor_id": 邀uin or None,
+            "invitor_uid": 邀uid,
+            "invitor_nickname": 邀名,
+            "comment": 条.取string(10) or "",
+            "operate_trans_info": 条.取bytes_hex(14) or "",
+        })
+    return _好(转)
 
 
 def 群申请处理(原, params):
-    """set_group_add_request —— 0x10c8_1 SetGroupNotification。"""
-    群号 = params.get("group_id") or 0
-    序号 = params.get("sequence") or 0
+    """set_group_add_request —— OIDB 0x10C8 SetAddRequest（对照 NRM set-add-request.ts）。
+
+    NRM 要点（三条都属于"漏了就必失败"）：
+      · envelope 是 **uinForm**（reserved=1）
+      · body 的 operateTransInfo 在 **字段号 7**（不是 5）
+      · eventType **原样回填**列表里的 wire 值（10 就是 10，不要映射成 2）
+      · message 必写，空串会被拒；空理由用单个空格
+      · subCommand：main=1，filtered=2
+
+    缺 sequence 时（87/525 推送上来的 legacy flag `invite:{群号}:{邀请人uid}`）：
+      照 NRM request-actions.ts 的 legacy 分支，去 **UID 型 0x10C0 收件箱**
+      （主箱 + 过滤箱都查）按 群号 + state=1 + 类型 + 邀请人/被邀人 uid 匹配，
+      取那条的 sequence / eventType / filtered / operateTransInfo 再发 0x10C8。
+    """
+    flag = params.get("flag") or ""
+    群号 = int(params.get("group_id") or 0)
+    序号 = int(params.get("sequence") or 0)
+    事件类型 = params.get("event_type")
+    if 事件类型 is None:
+        事件类型 = params.get("type")
+    事件类型 = int(事件类型 or 0)
+    过滤 = bool(params.get("filtered"))
+    凭证 = params.get("operate_trans_info") or params.get("operateTransInfo") or ""
+    目标uid = ""
+    类型名 = ""
+
+    # ---- 解 flag ----
+    if isinstance(flag, str) and ":" in flag:
+        parts = flag.split(":")
+        if parts[0] in ("invite", "add"):
+            # invite:{群号}:{邀请人uid}  /  add:{群号}:{被邀人uid}
+            类型名 = parts[0]
+            try:
+                if not 群号:
+                    群号 = int(parts[1])
+            except Exception:
+                pass
+            if len(parts) >= 3:
+                目标uid = parts[2] or ""
+        elif parts[0] == "slreq" and len(parts) >= 5:
+            # slreq:1:{sequence}:{群号}:{eventType}:{filtered}
+            try:
+                序号 = 序号 or int(parts[2])
+                群号 = 群号 or int(parts[3])
+                事件类型 = 事件类型 or int(parts[4])
+                if len(parts) >= 6:
+                    过滤 = 过滤 or bool(int(parts[5]))
+            except Exception:
+                pass
+
     同意 = bool(params.get("approve") or False)
-    类型 = params.get("type") or 1
-    理由 = params.get("reason") or ""
-    if not 群号 or not 序号:
-        return _错(1400, "缺 group_id / sequence")
-    内 = 造.拼(造.变长(1, 序号), 造.变长(2, 类型), 造.变长(3, 群号), 造.字节段(4, 文本=理由))
+
+    # ---- 第一优先：私聊邀请卡片的 msgseq（NRM 主路径；已落盘，重启不丢）----
+    if not 序号:
+        try:
+            序号 = int(原.调("取邀请卡片序号", {"群号": 群号}) or 0)
+        except Exception:
+            序号 = 0
+        if 序号:
+            事件类型 = 事件类型 or 2          # 卡片路径：NRM 固定 eventType=2
+            过滤 = False
+
+    # ---- 兜底：UID 型 0x10C0 收件箱（NRM legacy 分支；真实环境常为空）----
+    if not 序号:
+        找到 = _找待处理请求(原, 群号, 目标uid, 类型名)
+        if 找到:
+            序号 = int(找到.get("sequence") or 0)
+            if not 事件类型:
+                事件类型 = int(找到.get("event_type") or 0)
+            过滤 = bool(找到.get("filtered"))
+            凭证 = 凭证 or (找到.get("operate_trans_info") or "")
+
+    if not 群号:
+        return _错(1400, "缺 group_id（flag=%s 没解析出群号）" % flag)
+    if not 序号:
+        return _错(1401, "缺审批 sequence（该群不在 0x10C0 收件箱，且没有邀请卡片 msgseq）")
+    if not 事件类型:
+        事件类型 = 1 if 类型名 == "add" else 2
+
+    理由 = params.get("reason") or " "
+
+    # ---- OidbGroupRequestBody{ 1 sequence, 2 eventType, 3 groupUin, 4 message, 7 operateTransInfo } ----
+    内 = 造.拼(
+        造.变长(1, 序号),
+        造.变长(2, 事件类型),
+        造.变长(3, 群号),
+        造.字节段(4, 文本=理由),
+    )
+    if 凭证:
+        try:
+            if isinstance(凭证, (bytes, bytearray)):
+                凭证字节 = bytes(凭证)
+            else:
+                凭证字节 = bytes.fromhex(str(凭证))
+            if 凭证字节:
+                内 += 造.字节段(7, 数据=凭证字节)      # ← NRM: operateTransInfo = 字段号 7
+        except Exception:
+            pass
+
+    # OidbGroupRequestAction{ 1 accept(1=同意,2=拒绝), 2 body }
     体 = 造.拼(造.变长(1, 1 if 同意 else 2), 造.字节段(2, 数据=内))
-    包 = 造.构造Oidb(0x10c8, 1, 体, 0)
+    包 = 造.构造Oidb(0x10c8, 2 if 过滤 else 1, 体, 1)      # ← uinForm = 1
     r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) == 0:
-        return _好({"done": True, "approve": 同意})
+        if flag:
+            try:
+                原.调("清请求", {"flag": str(flag), "状态": "approved" if 同意 else "rejected"})
+            except Exception:
+                pass
+        try:
+            原.调("清邀请卡片", {"群号": 群号})     # 已用过，避免陈旧 seq 被复用
+        except Exception:
+            pass
+        return _好({"done": True, "approve": 同意, "sequence": 序号,
+                    "event_type": 事件类型, "filtered": 过滤})
     return _错(r.get("业务码", 1), "群申请处理被拒：%s" % r.get("文案"))
+
+
+def _找待处理请求(原, 群号, 目标uid, 类型名):
+    """UID 型 0x10C0 收件箱（主箱 + 过滤箱）里按 NRM 条件捞那一条。
+
+    匹配：group_id 相同、state=1(pending)、sub_type 相同，且
+      invite → invitor_uid 对上；add → target uid 对上。
+    """
+    for filtered in (False, True):
+        try:
+            列 = 群申请列表(原, {"count": 100, "subCommand": 2 if filtered else 1,
+                                "保留": 0, "只pending": True})
+        except Exception:
+            continue
+        for 条 in (列.get("data") or []):
+            if int(条.get("group_id") or 0) != int(群号):
+                continue
+            if 类型名 and (条.get("sub_type") or "") != 类型名:
+                continue
+            if 类型名 == "invite":
+                对方 = 条.get("invitor_uid") or ""
+            else:
+                对方 = 条.get("uid") or ""
+            if 目标uid and 对方 and 对方 != 目标uid:
+                continue
+            条["filtered"] = filtered
+            return 条
+    return None
 
 
 def _线转字典(根):

@@ -167,9 +167,23 @@ def 执行(名, 参):
     if 名 == "在线设备快照":
         return _端.在线设备快照()
     if 名 == "取uid":
-        return 核.取uid(参.get("uin") or 0)
+        # 内存映射优先（本次运行收到过消息的人，最快）；查不到回落持久化（sqlite uid表）。
+        # 只查内存的问题：uid 是「收到消息时才记」的，重启/换进程后内存空，私聊老用户会 1404
+        # 「不知道对方 uid」，但持久化里明明有 —— 2026-12-13 真机踩过（2135498758 在 uid表 却取不到）。
+        u = 核.取uid(参.get("uin") or 0)
+        if u:
+            return u
+        if 持:
+            u = 持.查uid(参.get("uin") or 0)
+            if u:
+                # 回填内存，下次直取（省一次 sqlite 查询）
+                核.记uid(参.get("uin") or 0, u)
+                return u
+        return None
     if 名 == "查uid":
         return 持.查uid(参.get("uin") or 0) if 持 else None
+    if 名 == "查uin":
+        return 持.查uin(参.get("uid") or "") if 持 else None
     if 名 == "存uid":
         核.记uid(参.get("uin") or 0, 参.get("uid") or "")
         if 持:
@@ -225,11 +239,51 @@ def 执行(名, 参):
     if 名 == "发包解析":
         return 核.发包解析(参.get("cmd") or "", bytes.fromhex(参.get("body_hex") or ""),
                           参.get("超时") or 8.0, bool(参.get("裸")))
+    # ---- GroupInviteTracker 桥（动作层拿不到 _核，只能走原语）----
+    if 名 == "登录态":
+        try:
+            return (_端.钩.登录态() if (_端 and _端.钩) else {"loggedIn": False})
+        except Exception as _e:                        # noqa: BLE001
+            return {"loggedIn": False, "错误": str(_e)}
+    if 名 == "记邀请卡片":
+        群 = int(参.get("群号") or 0)
+        序 = int(参.get("seq") or 0)
+        _协议核心().记邀请卡片(群, 序)
+        try:                                  # 落盘：重启后不丢
+            if _端 is not None and _端.持久:
+                _端.持久.存邀请卡片(群, 序)
+        except Exception:
+            pass
+        return bool(序)
+    if 名 == "取邀请卡片序号":
+        群 = int(参.get("群号") or 0)
+        try:                                  # 先查落盘（重启后仍有效）
+            if _端 is not None and _端.持久:
+                序 = _端.持久.取邀请卡片序号(群)
+                if 序:
+                    return int(序)
+        except Exception:
+            pass
+        序 = _协议核心().取邀请卡片序号(群)
+        return int(序) if 序 else 0
+    if 名 == "清邀请卡片":
+        群 = int(参.get("群号") or 0)
+        try:
+            if _端 is not None and _端.持久:
+                _端.持久.清邀请卡片(群)
+        except Exception:
+            pass
+        return True
+    if 名 == "记邀请通知":
+        return bool(_协议核心().记邀请通知(int(参.get("群号") or 0), str(参.get("uid") or "")))
+    if 名 == "取邀请通知":
+        return _协议核心().取邀请通知(int(参.get("群号") or 0), str(参.get("uid") or "")) \
+            if hasattr(_协议核心(), "取邀请通知") else None
     raise RuntimeError("不认识的原语：%s" % 名)
 
 
 def _协议核心():
     from 协议核心 import 协议核心
-    if not hasattr(_端, "_核"):
+    if not getattr(_端, "_核", None):
         _端._核 = 协议核心(_端.钩)
     return _端._核

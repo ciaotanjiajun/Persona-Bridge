@@ -65,13 +65,24 @@ def 清好友备注(原, params):
 
 
 def 好友申请处理(原, params):
-    uin = params.get("user_id") or 0
+    uin = params.get("user_id") or params.get("flag") or 0
     if not uin:
         return _错(1400, "缺 user_id")
     uid = _uid(原, uin) or ""
+    if not uid:
+        return _错(1404, "不知道 user_id=%s 的 uid" % uin)
     通过 = bool(params.get("approve") if params.get("approve") is not None else True)
-    体 = 造.拼(造.字节段(1, 文本=uid), 造.变长(2, 1 if 通过 else 2))
-    return 造.发解析(原, 2909, 44, 体)
+    # 0xb65_2c(2909_44)：{ 1: type(3=同意/5=拒绝), 2: uid }（照 Rust friend.rs，type 不是 0/1）
+    体 = 造.拼(造.变长(1, 3 if 通过 else 5), 造.字节段(2, 文本=uid))
+    r = 造.发解析(原, 2909, 44, 体)
+    # 处理完清请求表（照 NRM：flag 是请求表主键）
+    flag = params.get("flag") or 0
+    if flag:
+        try:
+            原.调("清请求", {"flag": str(flag), "状态": "approved" if 通过 else "rejected"})
+        except Exception:
+            pass
+    return r
 
 
 

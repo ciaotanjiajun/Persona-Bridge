@@ -21,8 +21,16 @@ def 取状态(原, params):
     """get_status：载荷健康 + 账号 + 计数。"""
     时刻 = int(原.调("启动时刻") or 0)
     import time
+    # 真实登录态：以前硬编码 True，跟心跳(钩.登录态) 对不上，排查时互相矛盾
+    登录 = {}
+    try:
+        登录 = 原.调("登录态") or {}
+    except Exception:                              # noqa: BLE001
+        登录 = {}
+    在线 = bool(登录.get("loggedIn")) if 登录 else True
     return _好({
-        "online": True, "good": True, "status": "ok",
+        "online": 在线, "good": True, "status": "ok",
+        "loggedIn": 在线,
         "app_name": "qq-protocol", "app_version": "py-actions",
         "账号": 原.调("取自己账号"),
         "昵称": 原.调("昵称"),

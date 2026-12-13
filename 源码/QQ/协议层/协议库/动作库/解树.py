@@ -14,6 +14,7 @@ Rust 的「解包」原语把 protobuf 字节解成：
 """
 
 import binascii
+import json
 
 
 def _读varint(buf, i):
@@ -374,12 +375,108 @@ def 解一个元素(元素树):
             if 名 or 号3:
                 return {"类型": "文件", "文件名": 名 or "file", "大小": _无符(内, 2),
                         "md5": "", "fileUuid": 号3, "batch": _串(内, 4) or "", "hash": ""}
+        elif 号 == 51:
+            # commonElem：f1=48=图片 / f1=其它（含 ark 卡片）
+            # NRM parseGroupInviteCard：JSON 元素里 app=com.tencent.qun.invite，
+            # meta.news.jumpUrl = mqqapi://group/invite_join?groupcode=X&msgseq=Y
+            # → {群号, seq}（seq 是真实审批 msgseq，处理群邀请要带回去）
+            内1 = _无符(内, 1)
+            if 内1 == 48:
+                图 = 解图片(内)
+                if 图:
+                    return 图
+            # 试解卡片（ark）：字段号 1 是卡片载荷（真机为 0x01 + deflate(JSON)）
+            卡 = None
+            for 号 in (1, 2, 3, 4):
+                裸 = None
+                h = 内.取bytes_hex(号)
+                if h:
+                    try:
+                        裸 = bytes.fromhex(h)
+                    except Exception:
+                        裸 = None
+                if 裸:
+                    卡 = _解析邀请卡片(裸)
+                    if not 卡:
+                        try:
+                            卡 = _解析邀请卡片(裸.decode("utf-8", "replace"))
+                        except Exception:
+                            卡 = None
+                if 卡:
+                    return 卡
+    return None
+
+
+def _解析邀请卡片(文):
+    """邀请卡片 → {类型:邀请卡片, 群号, seq} 或 None（照 NRM parseGroupInviteCard）。
+
+    真机（commonElem 字段号 1）里是 **deflate 压缩的 JSON**：首字节 0x01 + raw deflate 流。
+    先按明文试，失败再去 0x01 前缀 raw-inflate（wbits=-15）后重试。
+    """
+    import json as _json
+    import re
+
+    def _试(t):
+        if not isinstance(t, str):
+            return None
+        try:
+            card = _json.loads(t)
+        except Exception:
+            return None
+        if not isinstance(card, dict):
+            return None
+        app = card.get("app") or ""
+        if app not in ("com.tencent.qun.invite", "com.tencent.tuwen.lua"):
+            return None
+        news = (card.get("meta") or {}).get("news") or {}
+        jump = news.get("jumpUrl") or ""
+        if not isinstance(jump, str) or "mqqapi://group/invite_join" not in jump:
+            return None
+        m = re.search(r"groupcode=(\d+)", jump)
+        s = re.search(r"msgseq=(\d+)", jump)
+        if not m or not s:
+            return None
+        群号 = int(m.group(1))
+        seq = int(s.group(1))
+        if 群号 <= 0 or seq <= 0:
+            return None
+        try:
+            with open("/tmp/卡片命中.log", "a", encoding="utf-8") as _f:
+                import time as _t
+                _f.write("%s 群号=%s seq=%s\n" % (_t.strftime("%H:%M:%S"), 群号, seq))
+        except Exception:
+            pass
+        return {"类型": "邀请卡片", "群号": 群号, "seq": seq}
+
+    # 1) 明文 JSON
+    卡 = _试(文)
+    if 卡:
+        return 卡
+
+    # 2) 去掉 0x01 前缀 + raw deflate 解压后再试（真机格式）
+    if isinstance(文, (bytes, bytearray)):
+        裸 = bytes(文)
+        for 体 in (裸[1:], 裸) if 裸[:1] == b"\x01" else (裸,):
+            for wbits in (-15, 15):
+                try:
+                    import zlib
+                    解 = zlib.decompress(体, wbits)
+                except Exception:
+                    continue
+                卡 = _试(解.decode("utf-8", "replace"))
+                if 卡:
+                    return 卡
     return None
 
 
 def 解消息包(消息树):
-    """PushMsgBody → 中间 dict；结构不对返回 None。"""
+    """PushMsgBody → 中间 dict；结构不对返回 None。
+
+    pkgType 87/525/84 是独立 protobuf（GroupInvitation/GroupInvite/GroupJoin），
+    不是 PushMsgBody → 单独解码（照 NRM decodeGroupInvitation/decodeGroupInvite/decodeGroupJoinRequest）。
+    """
     消息 = 成树(消息树)
+
     头 = _子(消息, 1)
     if 头 is None:
         return None
@@ -397,11 +494,36 @@ def 解消息包(消息树):
     群名 = _串(群信息, 7) if 群信息 else None
     群人数 = _无符(群信息, 3) if 群信息 else 0
 
+    # dump 真实 头 字段（临时，对完字段删）
+    try:
+        with open("/tmp/87头2.txt", "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "头字段们": 头.全部字段() if 头 else None,
+                "发送者uid": 发送者uid,
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
     if 元:
         类型号, 子类型号 = _无符(元, 1), _无符(元, 2)
         时间, msg_id, seq, chat_type = _无符(元, 6), _无符(元, 4), _无符(元, 5), _无符(元, 9)
     else:
         类型号 = 子类型号 = 时间 = msg_id = seq = chat_type = 0
+
+    # pkgType 87/525/84：独立 protobuf（GroupInvitation/GroupInvite/GroupJoin）
+    # NRM 确认：msgContent = PushMsgBody.body.msgContent（字段号 3.2，bytes）= 独立 protobuf
+    if 类型号 in (87, 525, 84):
+        内 = _子(内容, 2) if 内容 else None   # 内容.2 = msgContent（独立 protobuf）
+        解87 = _解群邀请87(内, 类型号, 自号=None) if 内 else None
+        if 解87:
+            解87["seq"] = seq
+            解87["msgId"] = msg_id
+            解87["时间"] = 解87.get("时间") or 时间
+            解87["peer"] = peer
+            解87["发送者"] = 解87.get("发送者") or 发送者
+            解87["发送者uid"] = 解87.get("发送者uid") or 发送者uid
+            解87["raw_fields"] = 消息.全部字段()
+            return 解87
 
     片段 = []
     if 内容:
@@ -419,7 +541,7 @@ def 解消息包(消息树):
                 if x:
                     片段.append(x)
 
-    if not 片段 and not 是聊天消息(类型号):
+    if not 片段 and not 是聊天消息(类型号) and not 是系统通知(类型号):
         return None
     return {
         "群号": 群号, "群名": 群名, "群人数": 群人数,
@@ -430,8 +552,204 @@ def 解消息包(消息树):
     }
 
 
+def _解群邀请87(消息树, pkgType=None, 自号=None):
+    """pkgType 87/525/84 独立 protobuf → 中间 dict。照 NRM decodeGroupInvitation/decodeGroupInvite/decodeGroupJoinRequest。
+
+    NRM 结构（group-invite-tracker.ts + group-join-request.ts）：
+      87 (GroupInvitation)：
+        外层 #2 { cmd:1=87, #3 info{ #1 inner{ #1 groupUin, #2 invitorUid, #3 targetUid } } }
+      525 (GroupInvite)：
+        外层 #1 groupUin, #2 invitorUid, #3 targetUid
+      84 (GroupJoin)：
+        外层 #1 groupUin, #2 targetUid
+
+    pkgType 不传时自动识别（87=外层 #2 cmd=87 / 525=#1+#2+#3 / 84=#1+#2）。
+    返回 dict（与 PushMsgBody dict 同构，供 _系统通知事件 用）。
+    """
+    消息 = 成树(消息树)
+    if 消息 is None:
+        return None
+
+    # 自动识别 pkgType（不传时）
+    # 注意：不能用 _串(消息, N) 自动识别——PushMsgBody 的 #2/#3 也是 bytes，会被误判成 525/84
+    # 必须显式传 pkgType（来自 PushMsgBody.元.1）；不传时只认 87（外层 #2 cmd=87）
+    if pkgType is None:
+        # 87: 外层 #2 {cmd:1=87, #3 info}
+        外 = _子(消息, 2)
+        if 外 and _无符(外, 1) == 87:
+            pkgType = 87
+        else:
+            # 非 87 独立 protobuf → 交给 PushMsgBody 路径
+            return None
+
+    # 87: GroupInvitation —— 外层 #2 { cmd:1, #3 info{ #1 inner{...} } }
+    # NRM 真实结构（InvitationInner）：
+    #   groupUin: 1, targetUid: 5, invitorUid: 6
+    # 真机实测：
+    #   · invitorUid 在 inner.5（targetUid），不是 inner.6（空嵌套 msg）
+    #   · targetUid 在 头.6（toUid = 机器人 UID），不是 inner
+    #   · 头.1/头.2 是群号（1047671116），不是邀请人
+    if pkgType == 87:
+        外 = _子(消息, 2) or 消息          # {cmd:1=87, #3 info}
+        # 外.2 = GroupInvitation（独立 protobuf）
+        体 = _子(外, 2) or 外
+        info = _子(体, 2) or 体            # info（NRM: GroupInvitation.info = 字段号 2）
+        inner = _子(info, 1) or info       # info.inner（NRM: InvitationInfo.inner = 字段号 1）
+        群号 = _无符(inner, 1) or 0        # inner.groupUin
+        invitorUid = _串(inner, 5) or ""   # inner.5（真机实测：invitorUid，不是 targetUid）
+        targetUid = ""                    # targetUid 在 头.6（toUid），不在 inner
+        invitorUin = 0                    # invitorUin 在 头.1（fromUin = 群号），不在 inner
+        targetUin = 0                     # targetUin 在 头.5（toUin = 机器人），不在 inner
+    # 525: GroupInvite —— NRM 真实结构：
+    #   groupUin: 1, invitorUid: 5, hashes: 6
+    elif pkgType == 525:
+        群号 = _无符(消息, 1) or 0
+        invitorUid = _串(消息, 5) or ""   # NRM: invitorUid = 字段号 5
+        targetUid = ""                    # GroupInvite 无 targetUid
+        invitorUin = _无符(消息, 4) or 0
+        targetUin = 0
+    # 84: GroupJoin —— NRM 真实结构：
+    #   groupUin: 1, targetUid: 3
+    else:  # pkgType == 84
+        群号 = _无符(消息, 1) or 0
+        invitorUid = ""                   # GroupJoin 无 invitorUid
+        targetUid = _串(消息, 3) or ""    # NRM: targetUid = 字段号 3
+        invitorUin = 0
+        targetUin = _无符(消息, 4) or 0
+
+    return {
+        "群号": 群号,
+        "群名": None, "群人数": 0,
+        "发送者": invitorUin or 0,
+        "发送者uid": invitorUid,
+        "peer": targetUin or 0,
+        "聊天类型": 0, "chatType": 0,
+        "类型号": pkgType, "子类型号": 0,
+        "时间": 0, "msgId": 0, "seq": 0, "片段": [],
+        # 87/525 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite）
+        "outer_groupUin": 群号,
+        "inner_groupUin": 群号,
+        "invitorUid": invitorUid,
+        "invitorUin": invitorUin,
+        "targetUid": targetUid,
+        "targetUin": targetUin,
+    }
+
+
 def 是聊天消息(类):
-    return 类 in (82, 166, 141, 208, 529, 9)
+    return 类 in (82, 166, 141, 208, 9)
+
+
+def 是系统通知(类):
+    """群系统通知（进群申请/邀请/被踢等）—— msgType 529/87/525/84 系。
+
+    照 NRM msg-push/enums.ts PkgType：
+      84  = GroupRequestJoinNotice   （别人申请进群）
+      87  = GroupInviteNotice        （邀请我进群，实时推送）
+      525 = GroupRequestInvitationNotice（邀请者拉人，含邀请我）
+      529 = 群系统通知（被踢/管理员变更等）
+    """
+    return 类 in (529, 87, 525, 84)
+
+
+def _系统通知事件(d, 自号):
+    """群系统通知（进群申请/邀请）→ 事件。照 NRM msg-push/decoders/group-join-request.ts。
+
+    NRM 区分（pkgType → sub_type）：
+      84  → add   （别人申请进群）—— decodeGroupJoinRequest（GroupJoin）
+      87  → invite（邀请我进群，实时推送）—— decodeGroupInvitation（GroupInvitation）
+      525 → invite（邀请者拉人，含邀请我）—— decodeGroupInvite（GroupInvite）
+      529 → 看子类型（被踢/管理员变更等）
+
+    NRM 关键（照 decodeGroupInvitation/decodeGroupInvite）：
+      · 87/525 是独立 protobuf（GroupInvitation/GroupInvite），不是 PushMsgBody
+        → 群号在 inner.groupUin（嵌套 msg），不是 PushMsgBody.头.8.1
+      · 邀请人 = inner.invitorUid / invite.invitorUid
+      · 被邀请人 = inner.targetUid / selfUin
+      · flag = `invite:{groupUin}:{invitorUid}`（legacy flag，处理时可解析）
+    """
+    # dump 原始结构（临时，对完字段删）
+    try:
+        with open("/tmp/群系统通知.txt", "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "类型号": d.get("类型号"), "子类型号": d.get("子类型号"),
+                "群号": d.get("群号"), "发送者": d.get("发送者"),
+                "发送者uid": d.get("发送者uid"), "peer": d.get("peer"),
+                "时间": d.get("时间"), "msgId": d.get("msgId"), "seq": d.get("seq"),
+                # 87/525 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite）
+                "outer_groupUin": d.get("outer_groupUin"),
+                "inner_groupUin": d.get("inner_groupUin"),
+                "invitorUid": d.get("invitorUid"),
+                "targetUid": d.get("targetUid"),
+                "raw_fields": [f.get("字段号") for f in (d.get("raw_fields") or [])],
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    类 = d.get("类型号") or 0
+    子 = d.get("子类型号") or 0
+    # 按 pkgType 区分 invite/add（照 NRM）
+    if 类 == 84:
+        sub_type = "add"          # 别人申请进群
+    elif 类 in (87, 525):
+        sub_type = "invite"       # 邀请我进群
+    else:
+        # 529 看子类型号：暂归 invite（待真机对字段）
+        sub_type = "invite"
+    # eventType 原样（群邀请=2，别人申请=1/22）—— NRM 用 eventType，不转换
+    if sub_type == "invite":
+        event_type = 2            # NRM isSelfGroupInvitation = eventType==2
+    else:
+        event_type = 1            # 别人申请进群
+
+    # 87/525/84 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite/decodeGroupJoinRequest）
+    # 群号：inner.groupUin（87）/ outer.groupUin（525/84）/ d.群号（529/兜底）
+    群号 = (d.get("inner_groupUin") or d.get("outer_groupUin")
+            or d.get("群号") or 0)
+    # invitorUid 在 inner.5（targetUid），不在 inner.6（真机实测）
+    邀请人uid = d.get("invitorUid") or d.get("targetUid") or ""
+    邀请人 = d.get("invitorUin") or 0
+    # targetUid 在 头.6（toUid = 机器人 UID），不在 inner
+    被邀uid = d.get("targetUid") or ""
+    被邀uin = d.get("targetUin") or 0
+
+    # user_id = 邀请人 UIN（NRM: fromUin = resolveUidToUin(invitorUid)）
+    # 但 invitorUin 可能为 0（NRM 只给 invitorUid），用 查uin 反查
+    if not 邀请人 and 邀请人uid:
+        try:
+            import 注册 as 动作库
+            r = 动作库.处理动作("查uin", {"uid": 邀请人uid})
+            if r and r.get("status") == "ok":
+                邀请人 = (r.get("data") or {}).get("uin") or 0
+        except Exception:
+            pass
+
+    # NRM legacy flag：`invite:{groupUin}:{invitorUid}`（处理时可解析回群号+邀请人）
+    # 注意：NRM flag 是 invite:群号:邀请人uid，不是 sequence（87/525 不带审批 msgseq）
+    if sub_type == "invite" and 群号:
+        flag = "invite:%d:%s" % (群号, 邀请人uid or "")
+    elif sub_type == "add" and 群号:
+        flag = "add:%d:%s" % (群号, 被邀uid or "")
+    else:
+        # 兜底：529/84 用 sequence（PushMsgBody 走老路）
+        flag = str(d.get("seq") or d.get("msgId") or 0)
+
+    return {
+        "post_type": "request",
+        "request_type": "group",
+        "sub_type": sub_type,
+        "event_type": event_type,
+        "time": d.get("时间") or 0,
+        "self_id": 自号,
+        "group_id": 群号,
+        "user_id": 邀请人 or d.get("发送者") or d.get("peer") or 0,
+        "uid": 邀请人uid or d.get("发送者uid") or "",
+        "invited_user_id": 被邀uin or 0,
+        "invited_uid": 被邀uid or "",
+        "flag": flag,
+        "comment": "",
+        "_子类型号": 子,
+        "_类型号": 类,
+    }
 
 
 def 片段转文本(p):
@@ -473,11 +791,16 @@ def 片段转文本(p):
 def 包成事件(d, 自号):
     """一条解好的消息 → OneBot 事件（MsgPush 和拉历史共用）。"""
     类 = d.get("类型号") or 0
+    # 群系统通知（529 系）：进群申请/邀请等，不当聊天消息。临时 dump 原始结构供对字段。
+    if 是系统通知(类):
+        return _系统通知事件(d, 自号)
     if not 是聊天消息(类):
         return None
     段们 = d.get("片段") or []
     文本 = "".join(片段转文本(p) for p in 段们)
-    是群 = (类 == 82) or (d.get("群号") is not None)
+    # 判群看「类型号 82」或「真群号>0」。私聊（166/141/208/9）群号会被解成 0 而非 None，
+    # 旧写法 `(群号 is not None)` 会把私聊误判成 group:0（2026-12-13 修复）。
+    是群 = (类 == 82) or ((d.get("群号") or 0) > 0)
     发送者 = d.get("发送者") or 0
     peer = d.get("peer") or 0
     ev = {
@@ -503,6 +826,10 @@ def 包成事件(d, 自号):
     语音们 = [p for p in 段们 if p.get("类型") == "record"]
     if 语音们:
         ev["_段"] = 语音们
+    # 私聊邀请卡片（com.tencent.qun.invite）→ 群邀请事件（带真实审批 msgseq，照 NRM）
+    卡片 = next((p for p in 段们 if p.get("类型") == "邀请卡片"), None)
+    if 卡片 and not 是群:
+        ev["邀请卡片"] = {"群号": 卡片.get("群号") or 0, "seq": 卡片.get("seq") or 0}
     return ev
 
 

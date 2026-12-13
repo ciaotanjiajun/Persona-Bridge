@@ -184,6 +184,69 @@ fn 挂钩线程() {
 ///
 /// **防累积注入（焊底线）**：同一 QQ 进程被多次注入时，多份载荷各自装 hook 到相同入口，
 /// 后装覆盖前装原字节备份，卸载恢复错误 → 跳板悬空 SEGV_ACCERR 崩溃（2026-12-11 真机崩溃根因）。
+/// 进程「启动标识」= "pid:启动jiffies"。
+/// jiffies 取 /proc/self/stat 第 22 字段（starttime，自开机起的时钟滴答）。
+/// 为什么不用光 pid：pid 会被系统复用，陈旧锁里的 pid 可能被无关进程顶替 → 误判「活着」。
+/// pid + 启动 jiffies 一起，pid 复用后 jiffies 一定不同 → 能识别出「占锁者其实是另一个进程」。
+fn 进程标识(pid: i64) -> String {
+    let jiffies = std::fs::read_to_string(format!("/proc/{}/stat", pid))
+        .ok()
+        .and_then(|s| {
+            // /proc/pid/stat 的 comm 可能含空格/括号，先按最后一个 ')' 切开，再取剩余字段。
+            // 第 22 字段 starttime 是 ')' 后的第 20 个空白分隔字段（字段从 1 起：pid comm state ...）。
+            let after = s.rsplit(')').next()?;
+            let 字段: Vec<&str> = after.split_whitespace().collect();
+            // after 的字段[0] 是 state（第 3 字段），所以 starttime(第22) = 字段[22-3] = 字段[19]
+            字段.get(19).and_then(|x| x.parse::<i64>().ok())
+        })
+        .unwrap_or(0);
+    format!("{}:{}", pid, jiffies)
+}
+
+/// 读锁文件里记的「占锁者标识」，判断是否已死（陈旧孤儿锁）→ 该自愈重建。
+///   true  = 占锁者不在了 / 不是真载荷 → 删锁重建（自愈）
+///   false = 占锁者还活着（真有载荷/子进程在跑）→ 保留，本进程让路
+/// 锁文件空/读不出（异常残留）→ 视作陈旧，重建。
+fn 应当自愈重建(锁: &str, 自己标识: &str) -> bool {
+    let 占 = std::fs::read_to_string(锁).unwrap_or_default();
+    let 占 = 占.trim().to_string();
+    if 占.is_empty() {
+        return true; // 空锁（异常残留/旧版没写 pid）→ 视作陈旧
+    }
+    if 占 == 自己标识 {
+        return false; // 就是我们自己（极罕见重入），别自杀
+    }
+    // 占锁者标识形如 "pid:jiffies"
+    let mut it = 占.splitn(2, ':');
+    let pid: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let jif: i64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    if pid <= 0 {
+        return true; // 标识坏了 → 陈旧
+    }
+    // ① pid 还存在吗？
+    let 现在 = 进程标识(pid);
+    let (现pid, 现jif) = {
+        let mut t = 现在.splitn(2, ':');
+        let p = t.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1);
+        let j = t.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1);
+        (p, j)
+    };
+    if 现pid != pid {
+        return true; // /proc/pid 都不在了 → 占锁者已死
+    }
+    // ② pid 复用校验：启动 jiffies 对不上 → 占锁者已死、这个 pid 是别的进程顶替的
+    if jif != 0 && 现jif != jif {
+        return true;
+    }
+    // ③ 身份校验：占锁者确实是我们注入到 QQ 里的那份载荷（镜像名含 qqhook，排除 pid 复用到无关进程）
+    //    兜底：读不到 maps（权限/极快退出）时，靠 ①② 判定一致就认它活着（不误删正常载荷）。
+    let maps = std::fs::read_to_string(format!("/proc/{}/maps", pid)).unwrap_or_default();
+    if !maps.is_empty() && !maps.contains("qqhook") {
+        return true; // 这个 pid 在跑，但根本不是载荷 → 陈旧/复用
+    }
+    false // 占锁者是活的真载荷 → 让路，不删
+}
+
 /// 用原子 CAS 占坑：只有第一份载荷新建锁成功才装 hook，后续注入直接跳过。
 extern "C" fn qqhook_rs_ctor() {
     // 焊底线：全局忽略 SIGPIPE（写死连接不再崩 QQ，2026-12-11 signal 13 根因）。
@@ -191,7 +254,7 @@ extern "C" fn qqhook_rs_ctor() {
     if !是QQ主进程() {
         return;
     }
-    // CAS 占坑（**全局唯一锁，跨 fork 共用**）：
+    // CAS 占坑（**全局唯一锁，跨 fork 共用，带活性自愈**）：
     // QQ 是 Electron 多进程，注入主进程后 constructor 会在 fork 出的各子进程里各跑一遍。
     // 此前锁文件名带 getpid()，每个子进程 PID 不同 → 各自锁独立 → 各自「占坑成功」→
     // 3 个进程都起 recv 服务线程抢同一个 socket path，后 accept 的覆盖先 accept 的连接，
@@ -199,21 +262,44 @@ extern "C" fn qqhook_rs_ctor() {
     // 改用**固定全局锁文件名**（不含 pid）：跨 fork 只有第一个进程 create_new 成功，
     // 其余进程（含 fork 子进程）拿到 AlreadyExists 直接跳过。
     // 用 /run/user/<uid>（tmpfs，进程内可见）而非 /tmp，避免多用户/容器命名冲突。
+    //
+    // 【活性自愈，2026-12-13】原先只看「文件在不在」，QQ 非正常退出（kill/崩溃/断电/OOM）时
+    // 载荷清理代码没机会跑 → 锁成孤儿留在 /run/user → 新载荷误判「有人占着」→ 构造函数
+    // 直接返回不初始化 → 注入器 dlopen 报「成功」但服务不起、通道不开、钩子不挂（真机踩过）。
+    // 改成锁文件写「占锁者 pid + 启动标识」，建锁前先验证占锁者是否真活着：
+    //   · 锁在 + 占锁者活（pid 存活且启动标识一致）→ 真有载荷在跑 → 让路（防重复注入，原意不变）
+    //   · 锁在 + 占锁者死（pid 复用/没了/启动标识变了）→ 陈旧孤儿锁 → 清掉重建（自愈）
+    // 启动标识 = 进程启动时间 jiffies（/proc/self/stat 第 22 字段）+ pid，双重校验防 pid 复用。
     let uid = unsafe { libc::getuid() };
     let 锁 = format!("/run/user/{}/qqhook-global.lock", uid);
+    // 本进程「启动标识」：pid:启动jiffies（pid 复用后 jiffies 不同 → 判陈旧）
+    let 自己标识 = 进程标识(std::process::id() as i64);
+    if 应当自愈重建(&锁, &自己标识) {
+        let _ = std::fs::remove_file(&锁);
+        log(&format!("发现陈旧孤儿锁（占锁者已死），清掉重建：{}", 锁));
+    }
     use std::os::unix::fs::OpenOptionsExt;
-    let r = std::fs::OpenOptions::new()
+    match std::fs::OpenOptions::new()
         .write(true).create_new(true).mode(0o600)
-        .open(&锁);
-    match r {
-        Ok(_) => {
-            log(&format!("CAS 占坑成功（首份载荷，全局锁 {}），起挂钩线程", 锁));
-            let _ = std::thread::Builder::new()
-                .name("qqhook-rs-boot".into())
-                .spawn(挂钩线程);
+        .open(&锁)
+    {
+        Ok(mut f) => {
+            // 写占锁者标识（pid:启动jiffies），供后续载荷验活性
+            {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", 自己标识);
+            }
+            log(&format!("CAS 占坑成功（首份载荷，全局锁 {} 占锁者 {}），起挂钩线程", 锁, 自己标识));
+            // 占坑成功 → 装 hook + 起服务。catch_unwind 兜底：构造函数绝不能 panic
+            // unwind 过 FFI 边界 → abort 整个 QQ（焊底线）。失败只记日志，不崩 QQ。
+            let _ = std::panic::catch_unwind(|| {
+                let _ = std::thread::Builder::new()
+                    .name("qqhook-rs-boot".into())
+                    .spawn(挂钩线程);
+            });
         }
         Err(e) => {
-            log(&format!("CAS 占坑失败（后续载荷/子进程跳过）: {}", e));
+            log(&format!("CAS 占坑失败（后续载荷/子进程跳过，真有载荷在跑）: {}", e));
         }
     }
 }

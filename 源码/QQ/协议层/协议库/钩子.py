@@ -119,7 +119,10 @@ class 钩子:
         return self.收包数
 
     def 登录态(self):
-        return {}
+        """返回登录态。载荷层活着且近期收过包 = 已登录。"""
+        if self.最后收包 > 0 and time.time() - self.最后收包 < 120:
+            return {"loggedIn": True}
+        return {"loggedIn": False}
 
     def pid(self):
         if self.载荷pid > 0:

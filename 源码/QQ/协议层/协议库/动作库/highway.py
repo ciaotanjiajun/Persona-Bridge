@@ -493,8 +493,48 @@ def 闪传发文件(原, params):
     return _错(1500, "未实现：闪传发文件")
 
 
+def 裸发包(原, params):
+    """q_raw_send —— 调试用裸发包：透传 cmd/body_hex 拿原始响应 hex。
+
+    供协议字段纯试错调参（BDH/闪传等冷门协议），不猜字段号、拿真机回包反推。
+    """
+    cmd = params.get("cmd") or ""
+    body_hex = params.get("body_hex") or params.get("body") or ""
+    if not cmd:
+        return _错(1400, "缺 cmd")
+    r = 原.调("发包", {"cmd": cmd, "body_hex": body_hex,
+                       "超时": float(params.get("超时") or 12.0),
+                       "裸": bool(params.get("裸", True))})
+    return _好({"正文_hex": r.get("正文_hex", ""), "业务码": r.get("业务码", 0),
+                "文案": r.get("文案", "")})
+
+
+def 裸解包(原, params):
+    """q_raw_parse —— 调试用解包：hex → 逐字段树（含嵌套），供看真机回包结构。"""
+    hx = params.get("正文_hex") or params.get("hex") or ""
+    if not hx:
+        return _错(1400, "缺 正文_hex")
+    根 = 造.解包(hx)
+    出 = []
+
+    def _walk(树, d):
+        for x in (树.全部字段() if 树 else []):
+            out = {"号": x.get("字段号"), "类型": x.get("类型"), "值": x.get("值")}
+            出.append((d, out))
+            if x.get("类型") in ("bytes", "msg") and x.get("值"):
+                try:
+                    _walk(造.解包(x.get("值") or ""), d + 1)
+                except Exception:                                # noqa: BLE001
+                    pass
+
+    _walk(根, 0)
+    return _好({"字段": [{"深": d, **o} for d, o in 出]})
+
+
 # ================================================================ 注册
 动作表 = {
+    "q_raw_send": 裸发包,
+    "q_raw_parse": 裸解包,
     "q_highway_session": 高速会话,
     "q_highway_try": 试传一帧,
     "q_raw_image_apply": 图片申请上传,

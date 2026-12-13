@@ -821,6 +821,35 @@ def AI语音合成(原, params):
     return _好(转字典(r.get("正文_hex", ""), 0))
 
 
+# ================================================================ uid/uin 映射（持久层）
+def 查uin(原, params):
+    """查uin：uid → uin（持久层 uid 表）。"""
+    uid = params.get("uid") or ""
+    if not uid:
+        return _错(1400, "缺 uid")
+    uin = 原.调("查uin", {"uid": uid})
+    return _好({"uin": uin or 0})
+
+
+def 查uid(原, params):
+    """查uid：uin → uid（持久层 uid 表）。"""
+    uin = params.get("uin") or 0
+    if not uin:
+        return _错(1400, "缺 uin")
+    uid = 原.调("查uid", {"uin": uin})
+    return _好({"uid": uid or ""})
+
+
+def 存uid(原, params):
+    """存uid：uin ↔ uid 映射（持久层 uid 表）。"""
+    uin = params.get("uin") or 0
+    uid = params.get("uid") or ""
+    if not uin or not uid:
+        return _错(1400, "缺 uin/uid")
+    原.调("存uid", {"uin": uin, "uid": uid})
+    return _好({"done": True})
+
+
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
     "get_friend_list": 取好友列表,
@@ -856,6 +885,9 @@ def AI语音合成(原, params):
     "oidb_fetch_ai_voice_list": AI语音列表,
     "oidb_fetch_ai_voice": AI语音合成,
     "q_raw_forward": 取合并转发,
+    "查uin": 查uin,
+    "查uid": 查uid,
+    "存uid": 存uid,
 }
 
 

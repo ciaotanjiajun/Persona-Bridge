@@ -158,10 +158,41 @@ def can_send_record(原, params):
     return _好({"yes": True})
 
 
+# QQ NT 图片缓存根目录（nt_data/Pic/<YYYY-MM>/{Ori,Thumb}/<md5>*）
+_QQ_PIC_ROOT = "/home/Rinagi/.config/QQ/nt_qq_7d0f1bce9f5f75f35117f3e2aadb188a/nt_data/Pic"
+
+
+def 取图片(原, params):
+    """get_image —— 按 md5 文件名找 QQ 本机图片缓存，返回真实路径。
+
+    机器人 消息通道.image_real_url 调这个把 CQ 里的 file=<md5>.png 变成能读的本地路径。
+    搜 nt_data/Pic/*/Ori/<md5>* 和 Thumb/<md5>*。
+    """
+    名 = str(params.get("file") or params.get("md5") or "").strip()
+    if not 名:
+        return _错(1400, "缺 file")
+    # 从文件名里抠出 md5（32 位 hex）
+    基 = os.path.splitext(os.path.basename(名))[0].lower()
+    md5 = 基.split("_")[0]          # Thumb 文件名是 <md5>_<尺寸>，取前段
+    if len(md5) != 32 or any(c not in "0123456789abcdef" for c in md5):
+        return _错(1400, "file 不是 md5 文件名：%s" % 名)
+    # 优先 Ori（原图），再 Thumb（缩略图）
+    for 子目录 in ("Ori", "Thumb", "OriTemp", "ThumbTemp"):
+        候选根 = os.path.join(_QQ_PIC_ROOT, "*", 子目录)
+        import glob
+        for 路 in glob.glob(os.path.join(候选根, md5 + "*")):
+            if os.path.isfile(路):
+                真 = os.path.realpath(路)
+                return _好({"file": os.path.basename(路), "path": 真,
+                            "url": "file://%s" % 真})
+    return _错(1404, "本机缓存里找不到 %s" % 名)
+
+
 动作表 = {
     "upload_image": 图片申请上传,
     "can_send_image": can_send_image,
     "can_send_record": can_send_record,
+    "get_image": 取图片,
 }
 
 

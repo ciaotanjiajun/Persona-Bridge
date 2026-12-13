@@ -55,6 +55,9 @@ class 协议核心:
         self.钩 = 钩
         self._uin_uid = {}       # uin -> uid
         self._uid_uin = {}       # uid -> uin
+        # GroupInviteTracker（照 NRM group-invite-tracker.ts）：配对"卡片 msgseq"和"通知"
+        self._邀请卡片 = {}      # (群号, seq) -> True
+        self._邀请通知 = {}      # (群号, uid) -> {卡片seq, ambiguous}
 
     # ------------------------------------------------ 发包
     def 发包(self, cmd, body, 超时=8.0, 裸=False):
@@ -98,3 +101,23 @@ class 协议核心:
 
     def 取uin(self, uid):
         return self._uid_uin.get(uid)
+
+    # ------------------------------------------------ GroupInviteTracker（照 NRM）
+    def 记邀请卡片(self, 群号, seq):
+        """记录邀请卡片 msgseq（真实审批序号）。返回 True = 新卡片。"""
+        key = (int(群号), int(seq))
+        if key in self._邀请卡片:
+            return False
+        self._邀请卡片[key] = True
+        return True
+
+    def 取邀请卡片序号(self, 群号):
+        """取该群最近一条卡片的 msgseq（处理群邀请时带回去）。"""
+        准 = [seq for (g, seq) in self._邀请卡片 if g == int(群号)]
+        return max(准) if 准 else None
+
+    def 记邀请通知(self, 群号, uid):
+        """记录邀请通知（实时推送）。返回 True = 新通知（配对窗口内有卡片则为 False）。"""
+        key = (int(群号), uid)
+        self._邀请通知[key] = {"卡片seq": self.取邀请卡片序号(群号), "ambiguous": False}
+        return True

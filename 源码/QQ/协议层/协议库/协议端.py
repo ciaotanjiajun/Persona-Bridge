@@ -35,6 +35,7 @@ class 协议端:
         self.运行时目录 = 运行时目录
         self.持久 = 持久化(账号目录) if 账号目录 else None
         self.钩 = None
+        self._核 = None            # 协议核心（原语服务 _协议核心() 懒建，这里也存一份）
         self.事件队列 = []
         self._队锁 = threading.Lock()
         self._启动时刻 = int(time.time())
@@ -64,6 +65,16 @@ class 协议端:
         self.钩 = 钩
         钩.设上行回调(lambda cmd, seq, uin, body, err: self.上行(cmd, seq, uin, body, err))
 
+    def _建核(self):
+        """懒建协议核心（跟原语服务 _协议核心() 同一份）。"""
+        if not getattr(self, "_核", None):
+            try:
+                from 协议核心 import 协议核心
+                self._核 = 协议核心(self.钩)
+            except Exception:
+                self._核 = None
+        return self._核
+
     def _记应答(self, cmd, body, error):
         with self._应答锁:
             self._应答缓存[cmd] = (body, error)
@@ -89,7 +100,16 @@ class 协议端:
     def _包转事件(self, cmd, _seq, uin, body):
         if "MsgPush" not in (cmd or ""):
             return []
-        自号 = int(uin) if uin.isdigit() else int(self.账号 or 0)
+        # 自号 = 机器人自己，必须用已登录账号（不能用包头 uin，那是发送者/群号）
+        try:
+            自号 = int(self.账号 or 0)
+        except Exception:
+            自号 = 0
+        if not 自号:
+            try:
+                自号 = int(uin) if (uin or "").strip().isdigit() else 0
+            except Exception:
+                自号 = 0
         return 包转事件(造解树(body), 自号)
 
     # ------------------------------------------------ 事件投递
@@ -111,9 +131,10 @@ class 协议端:
                 req = urllib.request.Request(
                     self.投递地址, data=json.dumps(事件, ensure_ascii=False).encode(),
                     headers={"Content-Type": "application/json"}, method="POST")
-                urllib.request.urlopen(req, timeout=8)
+                r = urllib.request.urlopen(req, timeout=8)
             except Exception as e:                                # noqa: BLE001
-                print("[协议端] 投递事件失败：%s" % e, flush=True)
+                print("[协议端] 投递事件失败(%s)：%s" % (
+                    self.投递地址, e), flush=True)
 
     def _本地化at(self, 事件):
         raw = 事件.get("raw_message") or ""
@@ -127,6 +148,24 @@ class 协议端:
         return 事件
 
     def _记消息(self, 事件):
+        # 申请/邀请事件（post_type=request）→ 记进请求表，get_friend_requests/get_group_requests 才拉得到。
+        # 以前只 _记消息 存消息历史，没存请求表 → 申请列表永远是空的（2026-12-13 补）。
+        if (事件.get("post_type") or "") == "request":
+            self._记请求(事件)
+            return
+        # 私聊邀请卡片（com.tencent.qun.invite）→ 记进 GroupInviteTracker，处理群邀请要带真实 msgseq
+        卡片 = 事件.get("邀请卡片")
+        if 卡片:
+            群 = 卡片.get("群号") or 0
+            序 = 卡片.get("seq") or 0
+            核 = self._核 or self._建核()
+            if 核:
+                核.记邀请卡片(群, 序)
+            try:
+                if self.持久 and 群 and 序:
+                    self.持久.存邀请卡片(群, 序)      # 落盘：重启后同意邀请仍可用
+            except Exception:
+                pass
         if not self.持久:
             return
         mid = 事件.get("message_id")
@@ -144,6 +183,36 @@ class 协议端:
         self.持久.存索引(mid, 群号, 0, 发送者, 时间, 私聊)
         if 群号:
             self.持久.存群名(群号, 事件.get("group_name") or "")
+
+    def _记请求(self, 事件):
+        """申请/邀请事件 → 存请求表（kind=friend/group，sub_type=invite/add）。
+
+        顺手把申请人的 uin→uid 也记进 uid 表：好友申请处理（0xb65_2c）要 uid 才能构造包，
+        但申请人不会先发消息 → uid 表里没有 → 处理会「不知道 uid」。事件里带了 uid，记下就能用。
+        """
+        if not self.持久:
+            return
+        flag = 事件.get("flag")
+        if not flag:
+            return
+        # 申请人的 uid（_系统通知事件 产出的 uid 字段）→ 记进 uid 表，供 好友申请处理 查
+        uid = 事件.get("uid") or ""
+        uin = 事件.get("user_id") or 0
+        if uid and uin:
+            self.持久.存uid(uin, uid)
+        kind = 事件.get("request_type") or ("group" if 事件.get("group_id") else "friend")
+        # eventType 原样（群邀请=2，别人申请=1/22）+ operateTransInfo（服务端凭证）
+        self.持久.存请求(
+            str(flag), kind, 事件.get("sub_type") or "",
+            事件.get("user_id") or 0, 事件.get("group_id") or 0,
+            事件.get("comment") or "", 事件.get("time") or 0,
+            事件.get("event_type") or 0,
+            事件.get("operate_trans_info") or 事件.get("operateTransInfo") or "")
+        # 邀请通知（sub_type=invite）→ 记进 GroupInviteTracker 配对卡片+通知
+        if (事件.get("sub_type") or "") == "invite" and (事件.get("group_id") or 0):
+            核 = self._核 or self._建核()
+            if 核:
+                核.记邀请通知(事件.get("group_id") or 0, 事件.get("uid") or "")
 
     # ------------------------------------------------ 处理动作（A1：直连 Python，不兜底）
     def 处理动作(self, action, params):
@@ -177,10 +246,16 @@ class 协议端:
 
     # ------------------------------------------------ 保活（keepalive）
     def _心跳循环(self):
+        _rkey计 = 0
         while True:
             time.sleep(30)
             登录态 = self.钩.登录态() if self.钩 else {}
             在线 = bool(登录态.get("loggedIn"))
+            # rkey 有效期约 30 分钟，每 5 分钟补拉一次（10 个心跳一刷），过期前刷新。
+            _rkey计 += 1
+            if 在线 and _rkey计 >= 10:
+                _rkey计 = 0
+                self._刷rkey()
             事件 = {"post_type": "meta_event", "meta_event_type": "heartbeat",
                     "self_id": self.账号,
                     "status": {"online": 在线, "good": True},
@@ -199,11 +274,15 @@ class 协议端:
 
     def _登录态轮询(self):
         预热过了 = False
+        上次 = None
         while True:
             time.sleep(0.5)
             登录态 = self.钩.登录态() if self.钩 else {}
-            self.上报登录态(登录态)
-            if 登录态.get("loggedIn") and not 预热过了:
+            当前 = bool(登录态.get("loggedIn"))
+            if 当前 != 上次:
+                上次 = 当前
+                self.上报登录态(登录态)
+            if 当前 and not 预热过了:
                 预热过了 = True
                 self._预热名单()
 
@@ -212,10 +291,20 @@ class 协议端:
                    "data": 登录态 or {"loggedIn": False}})
 
     def _预热名单(self):
-        """登录后预热一次好友/群名单（让 get_friend_list 等秒回）。"""
+        """登录后预热一次好友/群名单 + 图片 rkey（让 get_friend_list 等秒回、图片能拼直链）。"""
         try:
             动作库.处理动作("get_friend_list", {"预热": True})
             动作库.处理动作("get_group_list", {"预热": True})
+        except Exception:                                        # noqa: BLE001
+            pass
+        # 预热图片下载 rkey：图片 CDN 直链要 &rkey=，消息里不带 rkey 时靠缓存兜底。
+        # 以前没人拉 rkey 表，rkey缓存 一直空 → 不带 rkey 的图解包后 url=""，取图失败（2026-12-13 修）。
+        self._刷rkey()
+
+    def _刷rkey(self):
+        """拉一次 0x9067_202 填 rkey缓存（登录后预热 + 心跳定期补，防过期）。"""
+        try:
+            动作库.处理动作("oidb_fetch_download_rkeys", {})
         except Exception:                                        # noqa: BLE001
             pass
 
