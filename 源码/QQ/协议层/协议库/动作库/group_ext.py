@@ -357,12 +357,22 @@ def 群扩展信息(原, params):
 
 # ================================================================ 改群头像（highway 上传）
 def 改群头像(原, params):
-    """set_group_portrait —— highway 分块上传（命令号 3000）。
-
-    # TODO 翻译缺口：highway 传输（组头/打包帧/发一帧）是固定协议传输，留在 Rust media 层，
-    # 需先给原语服务加 highway 上传原语才能翻到这里。
-    """
-    return _错(1500, "未实现：改群头像（highway 上传原语未接）")
+    """set_group_portrait —— highway 分块上传（命令号 3000）。"""
+    群号 = params.get("group_id") or 0
+    if not 群号:
+        return _错(1400, "缺 group_id")
+    路 = params.get("file") or params.get("path") or params.get("image") or ""
+    if not 路:
+        return _错(1400, "缺 file")
+    import highway
+    try:
+        数据 = highway._readfile(路)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1404, "读不到图片：%s" % e)
+    ok, 结果 = highway.分片上传(原, 数据, 3000)   # cmdId=3000 群头像
+    if not ok:
+        return _错(1500, "上传群头像失败：%s" % 结果)
+    return _好({"uploaded": True, "群号": 群号, "字节": 结果.get("字节")})
 
 
 # ================================================================ 群荣誉（网页 __INITIAL_STATE__）

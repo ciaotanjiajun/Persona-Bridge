@@ -6,6 +6,8 @@
 0x6d7（链接/删/改名/移动）/ 0x6d5（目录）/ 0x9060（分享）/ 38524（标签）/ 38004（待办）。
 """
 
+import os
+
 import 造
 
 
@@ -263,11 +265,73 @@ def 转存群文件(原, params):
 
 
 def 上传群文件(原, params):
-    """upload_group_file —— 三步：0x6d6_0 申请 → highway 71 传字节 → 0x6d9_4 收尾。
+    """upload_group_file —— 三步：0x6d6_0 申请 → highway 71 传字节 → 0x6d9_4 收尾。"""
+    群号 = params.get("group_id") or 0
+    路 = params.get("file") or params.get("path") or ""
+    if not 群号 or not 路:
+        return _错(1400, "缺 group_id / file")
+    import highway
+    try:
+        数据 = highway._readfile(路)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1404, "本地找不到这个文件：%s" % e)
+    if not 数据:
+        return _错(1400, "文件是空的")
+    import hashlib
+    md5 = hashlib.md5(数据).digest()
+    sha1 = hashlib.sha1(数据).digest()
+    名字 = params.get("name") or os.path.basename(路)
+    大小 = len(数据)
+    文件夹 = params.get("folder_id") or ""
 
-    # TODO 翻译缺口：highway 71 分块传字节，需 highway 上传原语。申请/收尾已在 造.py。
-    """
-    return _错(1500, "未实现：上传群文件（highway 上传原语未接）")
+    # ---- 第 1 步：0x6d6_0 申请 ----
+    _包 = 造.构造群文件上传申请(群号, 文件夹, 名字, 路, 大小, sha1.hex(), md5.hex(), 4, 102, 6)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 15.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        return _错(1500, "群文件申请失败：%s" % r.get("文案"))
+    根 = 造.解包(r.get("正文_hex", ""))
+    # upload 块在 #4 → #1（实测回包结构，不是顶层 #1）
+    上 = None
+    for f in 根.全部字段():
+        if f.get("字段号") == 4 and f.get("类型") in ("bytes", "msg"):
+            四 = 造.解包(f.get("值") or "")
+            for g in (四.全部字段() if 四 else []):
+                if g.get("字段号") == 1 and g.get("类型") in ("bytes", "msg"):
+                    上 = 造.解包(g.get("值") or "")
+    if not 上:
+        return _错(1500, "群文件申请回包没有 upload 块")
+    申请码 = 上.取varint(1) or 0
+    if 申请码:
+        return _错(申请码, "群文件申请被拒：%s %s" % (上.取string(2) or "", 上.取string(3) or ""))
+    文件id = 上.取string(7) or ""
+    if not 文件id:
+        return _错(1500, "群文件申请回包没有 fileId")
+    check_key = bytes.fromhex(上.取bytes_hex(8) or "")
+    file_key = bytes.fromhex(上.取bytes_hex(9) or "")
+    已存在 = (上.取varint(10) or 0) != 0
+    申主机 = 上.取string(4) or 上.取string(5) or ""
+    申端口 = 上.取varint(14) or 0
+    bus_id = max(上.取varint(6) or 0, 102)
+
+    # ---- 第 2 步：highway commandId=71 传字节（已存在则跳过）----
+    if not 已存在:
+        自己uin = int(原.调("取自己账号") or 0)
+        会话 = highway.高速会话(原)
+        if 会话.get("status") != "ok":
+            return _错(1500, "取 highway 会话失败")
+        d = 会话["data"]
+        sig = bytes(d.get("sigSession") or [])
+        扩展 = 造.组群文件扩展(名字, 大小, md5, check_key, file_key, 文件id, bus_id, 自己uin, 群号, 申主机, 申端口)
+        ok, 结果 = highway.分片上传(原, 数据, 71, sig=sig, 扩展=扩展, 分块大小=1024 * 1024)
+        if not ok:
+            return _错(1500, "传群文件字节失败：%s" % 结果)
+
+    # ---- 第 3 步：0x6d9_4 收尾（缺了群文件列表里看不到）----
+    _包 = 造.构造群文件上传完成(群号, 文件id, 4, bus_id)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 15.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "群文件收尾被拒：%s" % r.get("文案"))
+    return _好({"file_id": 文件id, "已存在": 已存在})
 
 
 # ================================================================ 注册（OneBot 标准名 + 别名）
