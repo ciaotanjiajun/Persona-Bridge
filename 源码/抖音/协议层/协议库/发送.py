@@ -103,9 +103,9 @@ def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=Fa
     if not os.path.isdir(资料):
         raise 桥失败("这个号还没有浏览器资料目录（%s）—— 先跑一次 扫码登录.py" % 资料,
                    类别=桥失败.没登录)
-    if 作品 or 提到 or 只试:
-        raise 桥失败("分享作品/@提及/只试 这几个高级功能暂未移植到纯 Python 版"
-                   "（日常私信收发不受影响）", 类别=桥失败.起不来)
+    if 提到 or 只试:
+        raise 桥失败("@提及/只试 是群聊专属，暂未移植到纯 Python 版（私信收发/分享卡片不受影响）",
+                   类别=桥失败.起不来)
 
     cookie柄 = 浏览器登录态.cookie临时文件(账号目录)
     fcntl_柄 = _开锁文件(账号目录)
@@ -131,8 +131,12 @@ def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=Fa
                         raise 桥失败("这个号的浏览器资料正被另一个进程占着（扫码窗口？），"
                                    "等了 %d 秒没等到" % 超时, 类别=桥失败.被占用) from None
                     time.sleep(1)
-        答 = 私信页.桥(资料, str(模式).lstrip("-"), 到=str(到 or ""), 文字=str(文字 or ""),
-                      cookie文件=(cookie柄.name if cookie柄 else ""), 等列表秒=int(等列表秒))
+        if str(模式).lstrip("-") == "分享":
+            答 = 私信页.分享作品(资料, str(作品 or ""), str(到 or ""),
+                              cookie文件=(cookie柄.name if cookie柄 else ""))
+        else:
+            答 = 私信页.桥(资料, str(模式).lstrip("-"), 到=str(到 or ""), 文字=str(文字 or ""),
+                          cookie文件=(cookie柄.name if cookie柄 else ""), 等列表秒=int(等列表秒))
     finally:
         if cookie柄:
             try:

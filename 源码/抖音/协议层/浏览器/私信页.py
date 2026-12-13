@@ -341,6 +341,107 @@ def 发(页器, 目标, 文字):
 
 
 # ---------------------------------------------------------------- 主入口
+
+def _注cookie(页器, cookie文件):
+    import time as _t
+    if not cookie文件 or not os.path.isfile(cookie文件):
+        return
+    try:
+        with open(cookie文件, encoding="utf-8") as f:
+            原 = json.load(f) or {}
+    except Exception:                                             # noqa: BLE001
+        return
+    要 = {k: v for k, v in 原.items() if v}
+    if not 要:
+        return
+    页器.导航("https://www.douyin.com/", 到超时=60)
+    到点 = int(_t.time()) + 30 * 86400
+    罐 = []
+    for 名, 值 in 要.items():
+        for 域 in (".douyin.com", "www.douyin.com"):
+            罐.append({"name": 名, "value": str(值), "domain": 域, "path": "/",
+                       "secure": True, "httpOnly": True, "sameSite": "Lax", "expires": 到点})
+    try:
+        页器.设cookie(罐)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+def 分享作品(资料, 作品id, 目标, cookie文件="", 有头=False):
+    """把一条作品当卡片发给某个私信会话（走抖音电脑版分享面板）。"""
+    try:
+        页器 = cdp.浏览器(资料目录=资料, headless=not 有头, UA=UA, 高=2400)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        _注cookie(页器, cookie文件)
+        页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+        页器.等(8)
+        钮 = 页器.求值(r"""
+        (() => {
+          const 见 = [...document.querySelectorAll('[data-e2e="video-player-share"]')]
+            .find((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; });
+          if (!见) return null;
+          const r = 见.getBoundingClientRect();
+          return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+        })()
+        """)
+        if not 钮:
+            return {"ok": False, "说明": "这条作品上没有「分享」按钮（图文/直播/广告位？）"}
+        页器.移(钮["x"], 钮["y"], 步=6)
+        页器.等(0.3)
+        页器.点(钮["x"], 钮["y"])
+        页器.等(4)
+        _JS行 = r"""
+        ((昵称) => {
+          const 出 = [];
+          for (const e of document.querySelectorAll('div')) {
+            const t = String(e.innerText||'').replace(/\s+/g,' ').trim();
+            if (!t.includes('分享') || t.length > 40) continue;
+            if (昵称 && !t.includes(昵称)) continue;
+            const 分享钮 = [...e.querySelectorAll('*')].find((x)=>String(x.innerText||'').trim()==='分享');
+            if (!分享钮) continue;
+            const r = 分享钮.getBoundingClientRect();
+            if (r.width < 4 || r.height < 4) continue;
+            出.push({ 行文: t, x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) });
+          }
+          const 见 = [];
+          for (const x of 出) if (!见.some((y)=>Math.abs(y.x-x.x)<4 && Math.abs(y.y-x.y)<4)) 见.push(x);
+          return 见;
+        })( DESCRIBE )
+        """
+        行们 = 页器.求值(_JS行.replace("DESCRIBE", json.dumps(str(目标)))) or []
+        if not 行们:
+            面板 = 页器.求值("String(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200)") or ""
+            return {"ok": False, "面板": 面板,
+                    "说明": "分享面板里没有「%s」这一行（面板只列最近的私信会话；先跟他聊过一句才会出现）" % 目标}
+        目标行 = 行们[0]
+        页器.移(目标行["x"], 目标行["y"], 步=5)
+        页器.等(0.25)
+        页器.点(目标行["x"], 目标行["y"])
+        页器.等(3.5)
+        提示 = 页器.求值(r"""
+        (() => {
+          const 文 = String(document.body.innerText||'');
+          const 命中 = ['已发送','发送成功','分享成功','已分享','操作频繁','失败'].filter((k)=>文.includes(k));
+          return { 命中, 片段: 文.replace(/\s+/g,' ').slice(0,240) };
+        })()
+        """) or {}
+        try:
+            页器.按键("Escape", "Escape", 27)
+        except Exception:                                         # noqa: BLE001
+            pass
+        页器.等(0.6)
+        命中 = 提示.get("命中") or []
+        return {"ok": True, "发到": 目标行.get("行文"), "面板提示": 提示,
+                "说明": "点了「%s」那一行的分享（面板回：%s）"
+                        % (目标, ("/".join(命中) if 命中 else "没有明确提示，要靠私信里核对"))}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
 def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=25):
     """跑一次浏览器交互，返回 dict（同 浏览器桥.mjs 的输出）。"""
     if not 模式:
