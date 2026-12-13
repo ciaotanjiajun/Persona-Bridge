@@ -526,8 +526,315 @@ def 抽帧(资料, 作品id, cookie文件="", 帧张数=4, 质量=70, 帧目录=
     return 出
 
 
+_JS要人验证 = r"""
+(() => {
+  const 文 = String(document.body.innerText || '');
+  const 命中 = /接收短信验证码|为确保是本人操作|请输入验证码|安全验证|拖动滑块|请完成下方验证|使用原设备扫码/.test(文);
+  const 框 = !!document.querySelector('#captcha_container,[id^="captcha_container"],[data-e2e="captcha-container"],[class*="second_verification"],[class*="secondVerification"]');
+  return { 要: 命中 || 框 };
+})()
+"""
+_JS有编辑器 = r"""
+(() => !![...document.querySelectorAll('.public-DraftEditor-content')]
+  .find((e) => { const r = e.getBoundingClientRect(); return r.width > 80 && r.height > 5; }))()
+"""
+
+
+def 要人验证(页器):
+    try:
+        return bool((页器.求值(_JS要人验证) or {}).get("要"))
+    except Exception:                                             # noqa: BLE001
+        return False
+
+
+def 打开评论面板(页器):
+    """先点评论图标把评论面板/输入区展开（modal/推荐流默认不展开，输入框和列表都不在DOM里）。"""
+    try:
+        if int(页器.求值("document.querySelectorAll('[data-e2e=\"comment-list\"]').length") or 0) > 0:
+            return True
+    except Exception:                                             # noqa: BLE001
+        pass
+    _JS = r"""
+    (() => {
+      const e = [...document.querySelectorAll('[data-e2e="feed-comment-icon"],[data-e2e="video-player-comment"]')]
+        .find((x) => { const r = x.getBoundingClientRect(); return r.width > 4 && r.height > 4; });
+      if (!e) return null;
+      const r = e.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) };
+    })()
+    """
+    for _ in range(3):
+        位 = None
+        try:
+            位 = 页器.求值(_JS)
+        except Exception:                                         # noqa: BLE001
+            pass
+        if not 位:
+            break
+        拟人点击(页器, 位["x"], 位["y"])
+        for _ in range(10):
+            页器.等(0.8)
+            try:
+                if int(页器.求值("document.querySelectorAll('[data-e2e=\"comment-list\"]').length") or 0) > 0:
+                    return True
+            except Exception:                                     # noqa: BLE001
+                pass
+    return False
+
+
+def 打开发评论框(页器):
+    """点开评论输入框（Draft.js：容器在、编辑器没挂上时点它才长出来）。"""
+    try:
+        if 页器.求值(_JS有编辑器):
+            return {"开了": True}
+    except Exception:                                             # noqa: BLE001
+        pass
+    页器.求值(
+        "(() => { const 容 = document.querySelector('.comment-input-inner-container, "
+        ".comment-input-container, [data-e2e=\"comment-input\"]'); "
+        "if (容 && 容.scrollIntoView) 容.scrollIntoView({block:'center'}); return true; })()")
+    页器.等(0.6)
+    _JS位 = r"""
+    (() => {
+      const 容 = document.querySelector('.comment-input-inner-container, .comment-input-container, [data-e2e="comment-input"]');
+      if (容) { const r = 容.getBoundingClientRect();
+        if (r.width > 100 && r.height > 10) return { x: Math.round(r.x + Math.min(60, r.width/3)), y: Math.round(r.y + r.height/2) }; }
+      const 提 = [...document.querySelectorAll('div,span,p')]
+        .filter((e) => !e.childElementCount && /留下你的精彩评论|善语结善缘|说点什么/.test(String(e.textContent||'')))[0];
+      if (!提) return null;
+      const r = 提.getBoundingClientRect();
+      if (r.width < 20 || r.height < 5) return null;
+      return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) };
+    })()
+    """
+    for 轮 in range(4):
+        try:
+            位 = 页器.求值(_JS位)
+        except Exception:                                         # noqa: BLE001
+            位 = None
+        if 位:
+            拟人点击(页器, 位["x"], 位["y"])
+            页器.等(1.2)
+        for _ in range(8):
+            try:
+                if 页器.求值(_JS有编辑器):
+                    return {"开了": True, "第几轮": 轮}
+            except Exception:                                     # noqa: BLE001
+                pass
+            页器.等(0.8)
+    return {"开了": False}
+
+
+def 发评论(页器, 话):
+    """发视频评论。发送键=输入行右侧 jfGCpJo0 图标；回读=编辑器空+列表出现这句。"""
+    开 = 打开发评论框(页器)
+    if not 开.get("开了"):
+        return {"ok": False, "说明": "评论输入框点不开（改版/没登录/风控）"}
+    位 = 页器.求值(
+        "(() => { const e = [...document.querySelectorAll('.public-DraftEditor-content')]"
+        ".filter((x) => { const r = x.getBoundingClientRect(); return r.width > 80 && r.height > 5; }).pop();"
+        "if (!e) return null; e.setAttribute('data-评用框','1');"
+        "const r = e.getBoundingClientRect(); return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) }; })()")
+    if not 位:
+        return {"ok": False, "说明": "看不到评论编辑器（尺寸为0）"}
+    旧 = 页器.求值(
+        "(() => { const e = document.querySelector('[data-评用框=\"1\"]');"
+        "return String((e&&(e.innerText||e.textContent))||'').replace(/[\\u200b\\s]/g,''); })()") or ""
+    if 旧:
+        return {"ok": False, "说明": "评论框里有草稿（%s），保留没动" % str(旧)[:20]}
+    拟人点击(页器, 位["x"], 位["y"])
+    页器.等(0.4)
+    段们 = str(话).split("\n")
+    for i, 段 in enumerate(段们):
+        if i:
+            try:
+                页器.命令("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Shift", "code": "ShiftLeft", "modifiers": 8})
+                页器.回车()
+                页器.命令("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Shift", "code": "ShiftLeft"})
+            except Exception:                                     # noqa: BLE001
+                pass
+            页器.等(0.15)
+        if 段:
+            页器.打字(段)
+    页器.等(0.9)
+    进了 = 页器.求值(
+        "(() => { const e = document.querySelector('[data-评用框=\"1\"]');"
+        "return String((e&&(e.innerText||e.textContent))||'').replace(/[\\u200b]/g,'').trim(); })()") or ""
+    if not 进了:
+        return {"ok": False, "发出": False, "说明": "字没进评论框（可能被风控拦了）"}
+    _JS发送 = r"""
+    (() => {
+      const 在框 = [...document.querySelectorAll('.comment-input-inner-container .jfGCpJo0')]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 8 && r.height > 8; });
+      const 候选 = 在框.length ? 在框 : [...document.querySelectorAll('.jfGCpJo0')]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 8 && r.height > 8; });
+      if (!候选.length) return null;
+      const 选 = 候选[候选.length-1]; 选.setAttribute('data-评发送','1');
+      const r = 选.getBoundingClientRect(); return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+    })()
+    """
+    钮 = None
+    for _ in range(8):
+        钮 = 页器.求值(_JS发送)
+        if 钮:
+            break
+        页器.等(0.7)
+    if not 钮:
+        return {"ok": False, "发出": False, "说明": "找不到评论发送键（jfGCpJo0 没出现），字留框里没乱点"}
+    拟人点击(页器, 钮["x"], 钮["y"])
+    要 = " ".join(str(话).split())
+    _JS查 = r"""
+    ((t) => { const 编 = document.querySelector('[data-评用框="1"]');
+      const 剩 = String((编&&(编.innerText||编.textContent))||'').replace(/[\u200b\s]/g,'').length;
+      const 列 = document.querySelector('[data-e2e="comment-list"]');
+      const 行们 = 列 ? [...列.querySelectorAll('[data-e2e="comment-item"]')].map((e)=>String(e.innerText||'').replace(/\s+/g,' ').trim()) : [];
+      const 在列表 = 行们.some((x)=>x.includes(t));
+      const 在页面 = !剩 && [...document.querySelectorAll('*')].some((e)=>!e.childElementCount && String(e.textContent||'').trim()===t);
+      return { 剩, 在列表, 在页面, 条数: 行们.length }; })( DESCRIBE )
+    """
+    _JS查 = _JS查.replace("DESCRIBE", json.dumps(要))
+    状 = {}
+    for _ in range(15):
+        try:
+            状 = 页器.求值(_JS查) or {}
+        except Exception:                                         # noqa: BLE001
+            状 = {}
+        if 状.get("在列表") or 状.get("在页面"):
+            break
+        页器.等(1)
+    成了 = bool(状.get("在列表") or 状.get("在页面")) and 状.get("剩") == 0
+    需验 = 要人验证(页器) if not 成了 else False
+    return {"ok": 成了, "发出": 成了, "回读": bool(状.get("在列表") or 状.get("在页面")),
+            "要人验证": 需验, "输入框剩余": 状.get("剩"), "列表条数": 状.get("条数"),
+            "说明": ("评论列表回读到（输入框也空了）" if 成了 else
+                     ("抖音要二次验证，这条没发出去（得 --有头 人工验一次）" if 需验 else
+                      ("字还在框里没发出" if (状.get("剩") or 0) > 0 else "输入框空但列表没回读到，结果不明")))}
+
+
+def 删评论(页器, 话):
+    """删自己发的一条评论（按文字找，滚动最多60屏）。回读=列表里没了。"""
+    要 = " ".join(str(话).split())
+    _JS有行 = r"""
+    ((t) => [...document.querySelectorAll('[data-e2e="comment-item"]')].some((e)=>String(e.innerText||'').includes(t)))( DESCRIBE )
+    """.replace("DESCRIBE", json.dumps(要))
+    for _ in range(20):
+        条 = 页器.求值("document.querySelectorAll('[data-e2e=\"comment-item\"]').length") or 0
+        if int(条) >= 3:
+            break
+        页器.等(1)
+    轮 = 0
+    for 轮 in range(60):
+        if 页器.求值(_JS有行):
+            break
+        区 = 页器.求值(
+            "(() => { const 列 = document.querySelector('[data-e2e=\"comment-list\"]');"
+            "const r = 列 ? 列.getBoundingClientRect() : null; if (!r||r.width<50) return null;"
+            "return { x: Math.round(r.x+Math.min(200,r.width/2)), y: Math.round(Math.min(innerHeight-60, Math.max(60, r.y+40))) }; })()")
+        if 区:
+            页器.移(区["x"], 区["y"])
+        页器.命令("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": (区 or {}).get("x", 400),
+                                            "y": (区 or {}).get("y", 800), "deltaX": 0, "deltaY": 1200})
+        页器.等(1.4)
+    if not 页器.求值(_JS有行):
+        return {"ok": False, "删了": False, "滚了几轮": 轮,
+                "说明": "滚了 %d 屏没找到这句（可能已删/不在这个评论区）" % 轮}
+    页器.求值(
+        r"""((t) => { const 行 = [...document.querySelectorAll('[data-e2e="comment-item"]')]
+        .find((e)=>String(e.innerText||'').includes(t)); if(行){行.setAttribute('data-我行','1');行.scrollIntoView({block:'center'});} return true; })( DESCRIBE )""".replace("DESCRIBE", json.dumps(要)))
+    页器.等(1)
+    位 = 页器.求值(
+        "(() => { const 行 = document.querySelector('[data-我行=\"1\"]'); if(!行) return null;"
+        "const r = 行.getBoundingClientRect(); return { x: Math.round(r.right-30), y: Math.round(r.top+15) }; })()")
+    if not 位:
+        return {"ok": False, "删了": False, "说明": "这条评论又找不到了（页面重渲染）"}
+    页器.移(位["x"], 位["y"])
+    页器.等(1.2)
+    更多 = 页器.求值(
+        "(() => { const 行 = document.querySelector('[data-我行=\"1\"]'); if(!行) return null;"
+        "const 候 = [...行.querySelectorAll('[data-e2e=\"video-comment-more\"], .d1ZggioA')]"
+        ".filter((e)=>{const r=e.getBoundingClientRect();return r.width>4&&r.height>4;});"
+        "if(!候.length) return null; const 选=候[候.length-1]; 选.setAttribute('data-我更多','1');"
+        "const r=选.getBoundingClientRect(); return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) }; })()")
+    if not 更多:
+        return {"ok": False, "删了": False, "说明": "这条评论上没有 ··· 入口（可能不是自己的）"}
+    拟人点击(页器, 更多["x"], 更多["y"])
+    页器.等(1.5)
+    删 = 页器.求值(
+        "(() => { const 候 = [...document.querySelectorAll('div,span,li,button')]"
+        ".filter((e)=>!e.childElementCount && /^(删除|删除评论)$/.test(String(e.textContent||'').trim()))"
+        ".map((e)=>({e,r:e.getBoundingClientRect()})).filter((x)=>x.r.width>8&&x.r.height>8);"
+        "if(!候.length) return null; const r=候[0].r; return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) }; })()")
+    if not 删:
+        return {"ok": False, "删了": False, "说明": "··· 点开了但没有「删除」（不是自己的评论？）"}
+    拟人点击(页器, 删["x"], 删["y"])
+    页器.等(1.2)
+    确认 = 页器.求值(
+        "(() => { const 候 = [...document.querySelectorAll('button,div,span')]"
+        ".filter((e)=>/^(确定|确认|删除)$/.test(String(e.textContent||'').trim()))"
+        ".map((e)=>({e,r:e.getBoundingClientRect()})).filter((x)=>x.r.width>20&&x.r.width<200&&x.r.height>15);"
+        "if(!候.length) return null; 候.sort((a,b)=>Math.abs(a.r.y-innerHeight/2)-Math.abs(b.r.y-innerHeight/2));"
+        "const r=候[0].r; return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) }; })()")
+    if 确认:
+        拟人点击(页器, 确认["x"], 确认["y"])
+        页器.等(1.2)
+    没了 = False
+    for _ in range(10):
+        页器.等(1)
+        没了 = not bool(页器.求值(_JS有行))
+        if 没了:
+            break
+    return {"ok": 没了, "删了": 没了, "滚了几轮": 轮,
+            "说明": "列表里已没这句（删掉了）" if 没了 else "点了删除但列表还看得见，结果不明"}
+
+
+def _评论_打开(资料, 作品id, cookie文件, 有头):
+    页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头, 高=2400)
+    if not 登录者.get("uid"):
+        return 页器, {"没登录": True, "说明": "没登录——先扫码登录"}
+    if str(作品id or "").isdigit() and 10 <= len(str(作品id)) <= 30:
+        页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+    else:
+        页器.导航(推荐页, 到超时=60)
+    等就绪(页器, 20)
+    页器.等(3)
+    打开评论面板(页器)
+    页器.等(1)
+    return 页器, None
+
+
+def 评论(资料, 作品id, 话, cookie文件="", 有头=False):
+    try:
+        页器, 错 = _评论_打开(资料, 作品id, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if 错:
+            return {**错, "ok": False}
+        答 = 发评论(页器, 话)
+        return 答
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
+def 删评论动作(资料, 作品id, 话, cookie文件="", 有头=False):
+    try:
+        页器, 错 = _评论_打开(资料, 作品id, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if 错:
+            return {**错, "ok": False}
+        return 删评论(页器, 话)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
 def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False,
-        作品="", 张=4, 质量=70, 到=""):
+        作品="", 张=4, 质量=70, 到="", 文字=""):
     if 模式 == "看":
         return 看(资料, cookie文件, 有头)
     if 模式 == "下一条":
@@ -540,6 +847,10 @@ def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最�
         return 抽帧(资料, 作品, cookie文件, 帧张数=张 or 4, 质量=质量 or 70, 帧目录=到 or "/tmp", 有头=有头)
     if 模式 in ("点赞", "取消赞", "收藏", "取消收藏"):
         return 互动(资料, 模式, 模式 in ("点赞", "收藏"), 作品id=作品, cookie文件=cookie文件, 有头=有头)
+    if 模式 == "评论":
+        return 评论(资料, 作品, 文字, cookie文件=cookie文件, 有头=有头)
+    if 模式 == "删评论":
+        return 删评论动作(资料, 作品, 文字, cookie文件=cookie文件, 有头=有头)
     return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
             "看/下一条/自动刷/直播间们 已可用" % 模式}
 
@@ -557,14 +868,15 @@ def main(argv=None):
     a.add_argument("--张", type=int, default=4)
     a.add_argument("--质量", type=int, default=70)
     a.add_argument("--到", default="/tmp")
+    a.add_argument("--文字", default="")
     g = a.add_mutually_exclusive_group(required=True)
-    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏"):
+    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论"):
         g.add_argument("--" + m, action="store_true")
     o = a.parse_args(argv)
-    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏") if getattr(o, m))
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论") if getattr(o, m))
     答 = 干活(o.profile, 模式, cookie文件=o.cookie,
              次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头,
-             作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到)
+             作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到, 文字=o.文字)
     print(json.dumps(答, ensure_ascii=False, indent=1))
     sys.exit(0 if 答.get("ok") else 1)
 
