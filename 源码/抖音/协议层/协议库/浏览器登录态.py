@@ -26,12 +26,16 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 
 import yaml
 
 本层 = os.path.dirname(os.path.abspath(__file__))
 mjs层 = os.path.join(os.path.dirname(本层), "浏览器")
+if mjs层 not in sys.path:
+    sys.path.insert(0, mjs层)
+import 登录态页                                                  # noqa: E402  纯 Python CDP 版注登录态（浏览器/登录态页.py）
 脚本 = os.path.join(mjs层, "注登录态.mjs")
 
 # yaml 里这几格是「有它就算登录了」的那几格
@@ -93,41 +97,23 @@ def _yaml的cookie(账号目录):
 def 注入(账号目录, 超时=180, 找puppeteer=None):
     """把 yaml 里那份 cookie 注进 profile。返回 (成功, 说明)。
 
-    走 `注登录态.mjs`（puppeteer 的 `browser.setCookie`）——
-    CDP 的 `Storage.setCookies` 在这份 profile 上**静默不落地**，别再用它。
+    纯 Python CDP 版（浏览器/登录态页.py），不依赖 node/puppeteer。
+    用 Network.setCookie 逐条注（CDP Storage.setCookies 偶发静默不落地，别用）。
     """
     cookie = _yaml的cookie(账号目录)
     if not cookie.get("sessionid"):
         return False, "账号信息.yaml 里没有 cookie.sessionid —— 只能扫码登录"
-    if not os.path.isfile(脚本):
-        return False, "找不到 注登录态.mjs"
-
-    import 扫码登录                                          # 局部 import：避免循环
-    node = 扫码登录.找node()
-    if not node:
-        return False, "没找到 node"
-    排 = 找puppeteer or 扫码登录.找puppeteer()
     cookie路, 临时 = None, tempfile.mkdtemp(prefix="dyck-")
     try:
         cookie路 = os.path.join(临时, "cookie.json")
         with open(cookie路, "w", encoding="utf-8") as f:
             json.dump(cookie, f, ensure_ascii=False)
-        环境 = dict(os.environ)
-        if 排:
-            环境["DOUYIN_PUPPETEER"] = 排
-        结果 = subprocess.run(
-            [node, 脚本, "--profile", 资料目录(账号目录), "--cookie", cookie路],
-            capture_output=True, timeout=超时, env=环境)
-        原 = 结果.stdout.decode("utf-8", "replace")
-        if "{" not in 原:
-            return False, "注登录态没回话：%s" % 结果.stderr.decode("utf-8", "replace")[-200:]
-        答 = json.loads(原[原.find("{"):])
+        答 = 登录态页.注入(资料目录(账号目录), cookie路)
         return bool(答.get("ok")), str(答.get("说明") or "")
     except Exception as e:                                   # noqa: BLE001
         return False, "注登录态出错：%s" % e
     finally:
         shutil.rmtree(临时, ignore_errors=True)
-
 
 def 确保(账号目录, 超时=180, 找puppeteer=None, 静默=True):
     """⚠️ 现在**不该再用它当门闩**：sessionid 是会话 cookie，浏览器一关就从库里没了，

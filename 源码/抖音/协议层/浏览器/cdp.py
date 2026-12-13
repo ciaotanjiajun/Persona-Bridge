@@ -286,6 +286,18 @@ class 浏览器:
     def 设cookie(self, cookies):
         self.命令("Storage.setCookies", {"cookies": cookies})
 
+    def 设cookie逐条(self, 名, 值, 域, url=None, 到=None):
+        """逐条 Network.setCookie（puppeteer browser.setCookie 底层就是这个）。
+        实测 CDP Storage.setCookies 偶发「静默不落地」，逐条 Network.setCookie 更可靠。"""
+        p = {"name": 名, "value": str(值), "domain": 域, "path": "/",
+             "secure": True, "httpOnly": True, "sameSite": "Lax"}
+        if url:
+            p["url"] = url
+            p.pop("domain", None)
+        if 到:
+            p["expires"] = int(到)
+        return self.命令("Network.setCookie", p)
+
     def 等(self, 秒):
         time.sleep(秒)
 
