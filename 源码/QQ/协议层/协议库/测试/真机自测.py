@@ -13,7 +13,7 @@ import os
 import sys
 import traceback
 
-本层 = os.path.dirname(os.path.abspath(__file__))
+本层 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 上一级：协议库/（钩子/协议端等在此）
 sys.path.insert(0, 本层)
 sys.path.insert(0, os.path.join(本层, "动作库"))
 
