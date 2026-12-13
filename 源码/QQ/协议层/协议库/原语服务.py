@@ -84,46 +84,17 @@ def _拼cookie(罐):
     return "; ".join("%s=%s" % (k, v) for k, v in 罐.items())
 
 
-class _不跟重定向(urllib.request.HTTPRedirectHandler):
-    """不自动跟重定向（/jump 逐跳收集 cookie 用）。"""
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def 换cookie罐(域名):
-    """换 cookie 罐：客户端密钥(0x102A_1) clientKey → ssl.ptlogin2.qq.com/jump → Set-Cookie 三件套(uin/skey/p_skey)。照 NRM web.ts getCookies。"""
+    """换 cookie 罐 → {罐, 串, 调试}。
+
+    真机铁证：qzone/群网页 CGI 认的 p_skey 直接来自 `域密钥(0x102A_0)` 就够。
+    旧实现用 ptqrlogin/jump 都拿不到空间认的 p_skey（/jump 还被腾讯网关 403），
+    真正的根因是 cookie 写法（调用方 _请求头 拼成 `p_skey; uin=o<uin>; p_uin=o<uin>` 才行）。
+    这里只负责拿 p_skey/skey/uin，cookie 串由调用方按接口要求拼。
+    """
     罐 = {}
     调试 = {}
     号 = _端.取自己账号() if _端 else ""
-    密钥 = 客户端密钥()
-    if 密钥:
-        密钥串, 键号 = 密钥
-        url = ("https://ssl.ptlogin2.qq.com/jump?ptlang=1033&clientuin=%s&clientkey=%s"
-               "&u1=https%%3AFF%sF%sFinfocenter&keyindex=%s"
-               % (号, 密钥串, 域名, 号, 键号))
-        try:
-            # 不跟重定向，逐跳收集 Set-Cookie（NRM collectCookies 同款：/jump 的 skey/p_skey 常在中间跳 set，
-            # 跟到最后一跳会丢中间 cookie，且最终跳 qzone 可能 403）。手动跳最多 5 跳。
-            cur = url
-            for _hop in range(5):
-                req = urllib.request.Request(cur, headers={"Cookie": "p_uin=o%s" % 号, "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "Referer": "https://qzone.qq.com/"})
-                _op = urllib.request.build_opener(_不跟重定向())
-                resp = _op.open(req, timeout=10)
-                for k, v in resp.headers.items():
-                    if k.lower() == "set-cookie":
-                        for 项 in v.split(","):
-                            if "=" in 项:
-                                kk, _, vv = 项.split(";")[0].partition("=")
-                                罐[kk.strip()] = vv.strip()
-                loc = resp.headers.get("Location") or resp.headers.get("location")
-                if not loc:
-                    break
-                cur = urllib.parse.urljoin(cur, loc)
-            调试["jump"] = "ok"
-        except Exception as e:                                        # noqa: BLE001
-            调试["jump"] = str(e)
-    # 0x102a_0 域密钥的 p_skey 才是「空间认」的凭证（ptlogin2 给的 p_skey 空间不认，判 -4001 请先登录空间）。
-    # 优先用它覆盖 —— 12-10 起「发说说失败」根因就是这里用了 ptlogin2 的错 p_skey。
     try:
         表 = 域密钥(域名)
         值 = 表.get(域名)
@@ -140,8 +111,7 @@ def 换cookie罐(域名):
     if "p_skey" not in 罐:
         调试["_原文"] = "p_skey 都没有"
         return None, "", 调试
-    if "skey" not in 罐 or 调试.get("p_skey来源") == "oidb":
-        罐["skey"] = 罐["p_skey"]
+    罐["skey"] = 罐.get("skey") or 罐["p_skey"]
     罐["uin"] = 号
     return 罐, _拼cookie(罐), 调试
 
