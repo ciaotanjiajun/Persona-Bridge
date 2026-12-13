@@ -21,6 +21,55 @@ def _随机31():
     return random.randint(1, 0x7FFFFFFF)
 
 
+def _图片元素(原, 段, 群号, 对方uid):
+    """image 段 → 已编好的 QQ 图片 Elem 字节（申请上传拿「图元素」）。
+
+    OneBot image 段（普通图/表情包都走这）：file 支持本地路径 / file:// / http(s)。
+    走 高速通道.图片申请上传（0x11C4 群 / 0x11C5 私聊）拿服务端「图元素」字节，
+    那是编好的 Elem，直接当消息元素（不走 造.编码段）。没秒传命中要 highway 分片上传。
+    """
+    数据 = 段.get("data") or {}
+    路 = str(数据.get("file") or 数据.get("url") or "")
+    if not 路:
+        raise ValueError("image 段缺 file")
+    if 路.startswith("file://"):
+        路 = 路[len("file://"):]
+    if 路.startswith(("http://", "https://")):
+        import urllib.request, tempfile, os
+        with urllib.request.urlopen(路, timeout=20) as r:
+            字节 = r.read()
+        fd, 路 = tempfile.mkstemp(suffix=os.path.splitext(路)[1] or ".jpg")
+        with os.fdopen(fd, "wb") as f:
+            f.write(字节)
+    import 高速通道
+    图 = 高速通道.看图(路)
+    import random
+    随机 = random.randint(1, 0x7FFFFFFF)
+    正文 = 高速通道.构造图片上传请求(图, 群号, 对方uid, False, 0, True, 随机)
+    命令号 = 0x11C4 if 群号 else 0x11C5
+    _包 = 造.构造Oidb(命令号, 100, 正文, 1)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 12.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        raise ValueError("图片申请上传被拒：业务码=%s %s" % (r.get("业务码"), r.get("文案") or ""))
+    正文hex = str(r.get("正文_hex") or "")
+    解析 = 高速通道.解析上传回包(bytes.fromhex(正文hex or ""))
+    图元素 = 解析.get("图元素") or ""
+    if not 图元素:
+        raise ValueError("上传回包没给图元素")
+    if not 解析.get("秒传命中"):
+        try:
+            with open(路, "rb") as f:
+                _数据 = f.read()
+            _ok, _err = 高速通道.分片上传(原, _数据, 命令号)
+        except Exception:                                    # noqa: BLE001
+            pass
+    # 照 NRM makeImageElem：发图 = Elem{ commonElem: pb<53>{ serviceType:48, pbElem:图元素, businessType:群20/私10 } }
+    # 解树.解图片 读的是 commonElem 号==53/f1=48 —— 发收对齐，QQ 才渲染成图而非乱码字节。
+    _业务 = 20 if 群号 else 10
+    _内 = 造.含零变长(1, 48) + 造.字节段(2, 数据=bytes.fromhex(图元素)) + 造.含零变长(3, _业务)
+    return 造.字节段(53, 数据=_内)
+
+
 def 发消息(原, params):
     """send_msg / send_private_msg / send_group_msg → PbSendMsg。
 
@@ -32,9 +81,23 @@ def 发消息(原, params):
     # 1. 段 → Elem（编解码在 Python 造.编码段，字段号随手改）
     元素们 = []
     if isinstance(文本, list):
+        # image 段要上传拿图元素，先算群/私聊（0x11C4 群 / 0x11C5 私聊）
+        _群号 = params.get("group_id")
+        _用户号 = params.get("user_id")
+        _名 = params.get("_action") or "send_msg"
+        _是群 = (_名 == "send_group_msg"
+                 or (_名 == "send_msg"
+                     and (params.get("message_type") == "group"
+                          or (_群号 is not None and _用户号 is None))))
+        _对方uid = ""
+        if not _是群 and _用户号 is not None:
+            _对方uid = 原.调("取uid", {"uin": _用户号}) or ""
         for 段 in 文本:
             try:
-                元素们.append(造.编码段(段))
+                if (段.get("type") or "") == "image":
+                    元素们.append(_图片元素(原, 段, _群号 if _是群 else 0, _对方uid))
+                else:
+                    元素们.append(造.编码段(段))
             except ValueError as e:
                 return _错(1400, str(e))
     elif isinstance(文本, str) and 文本:

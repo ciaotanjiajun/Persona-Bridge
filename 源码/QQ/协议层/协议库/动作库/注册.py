@@ -16,7 +16,7 @@ from 原语客户端 import 原语, 端点
 
 # 逐个翻译好的动作模块登记在这里（还没翻的先不登记，走 Rust 兜底）。
 模块们 = []
-for _名 in ("message", "query", "group", "account", "friend", "group_settings", "sticker", "media", "qzone", "forward", "group_ext", "group_file", "flash", "highway", "voice"):
+for _名 in ("消息", "查询", "群管", "账号", "好友", "群设置", "表情", "媒体", "空间", "转发", "群扩展", "群文件", "闪照", "高速通道", "语音"):
     try:
         模块们.append(__import__(_名))
     except Exception as e:                                       # noqa: BLE001

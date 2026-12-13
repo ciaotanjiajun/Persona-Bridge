@@ -296,7 +296,7 @@ def 加收藏表情(原, params):
         return _错(1500, "读不到图片：%s" % e)
     if not 数据:
         return _错(1400, "图片是空的")
-    import highway
+    import 高速通道
     md5 = highway.算md5(数据)
     uin = int(原.调("取自己账号") or 0)
     emoji_id = "%s_0_0_0_%s_0_0" % (uin, md5.hex().upper())

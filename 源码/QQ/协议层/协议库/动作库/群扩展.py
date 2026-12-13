@@ -169,7 +169,7 @@ def 群签到(原, params):
 # ================================================================ 群禁言名单（成员派生）
 def 群禁言名单(原, params):
     """get_group_shut_list —— 成员列表派生（无独立 cmd），过滤 shut_up_timestamp。"""
-    import query  # 复用已翻的 取群成员列表
+    import 查询  # 复用已翻的 取群成员列表
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
@@ -568,7 +568,7 @@ def 改群头像(原, params):
     路 = params.get("file") or params.get("path") or params.get("image") or ""
     if not 路:
         return _错(1400, "缺 file")
-    import highway
+    import 高速通道
     try:
         数据 = highway._readfile(路)
     except Exception as e:                                        # noqa: BLE001

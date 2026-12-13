@@ -274,7 +274,7 @@ def 设头像(原, params):
     路 = params.get("file") or params.get("path") or params.get("image") or ""
     if not 路:
         return _错(1400, "缺 file")
-    import highway
+    import 高速通道
     try:
         数据 = highway._readfile(路)
     except Exception as e:                                        # noqa: BLE001

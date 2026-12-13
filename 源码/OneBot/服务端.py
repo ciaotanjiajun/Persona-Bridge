@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import 日志控制  # noqa: E402
 import 层路径  # noqa: E402
-import v12  # noqa: E402  两代协议的翻译层，见 v12.py
+import 十二协议  # noqa: E402  两代协议的翻译层，见 v12.py
 import 网络  # noqa: E402  WebSocket 网络层（WS 服务端 / 反向客户端）
 
 

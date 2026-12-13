@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(本层))            # 协议库
 
 from 解树 import 包转事件                                # noqa: E402
 import 注册 as 动作库                                  # noqa: E402  Python 动作总入口
-from persistence import 持久化                          # noqa: E402
+from 持久化 import 持久化                          # noqa: E402
 
 
 class 协议端:

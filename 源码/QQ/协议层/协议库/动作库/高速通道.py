@@ -337,33 +337,58 @@ def 构造图片上传请求(图, 群号, 对方uid, 语音=False, 时长=0, 秒
 
 
 def 解析上传回包(正文):
-    """解 NTV2 上传回包：秒传命中 / uKey / 上传主机 / 图片元素。"""
+    """解 NTV2 上传回包（OidbBase 包装）：秒传命中 / uKey / 上传主机 / 图片元素。
+
+    真机实测回包结构（2026-12-13 对包）：
+        根.1=cmd 4549 · 根.2=subcmd 100 · 根.4 = 正文
+        正文.1 = 结果块（.1.1.3="success"）
+        正文.2 = 上传详情：
+            .2.2 图大小 · .2.3 服务器(repeated) · .2.4 凭证(repeated)
+            .2.6 = 图片元素块（.2.6.1 = customFace 主体，塞进消息的就是 .2.6 字节）
+            .2.8 = 上传凭证（.2.8.29.30 = &rkey= 下载凭证）
+        旧实现找 根.2 / .8，字段号层级偏了 → 解不出图元素（2026-12-13 修）。
+    """
     根 = 造.解包(正文.hex() if isinstance(正文, (bytes, bytearray)) else 正文 or "")
-    上传 = None
+    # 先剥 OidbBase：正文在 根.字段4（.4），拿不到就当根已是正文
+    正文树 = None
     for f in 根.全部字段():
+        if f.get("字段号") == 4 and f.get("类型") in ("bytes", "msg"):
+            正文树 = 造.解包(f.get("值") or "")
+            break
+    if 正文树 is None:
+        正文树 = 根
+    # 上传详情在 正文.字段2
+    上传 = None
+    for f in 正文树.全部字段():
         if f.get("字段号") == 2 and f.get("类型") in ("bytes", "msg"):
             上传 = 造.解包(f.get("值") or "")
+            break
     秒传命中 = False
     uKey = ""
     主机们 = []
     图元素 = ""
+    rkey = ""
     if 上传:
         for f in 上传.全部字段():
-            if f.get("字段号") == 2:
-                t = 造.解包(f.get("值") or "")
-                if t and t.取字段(8):
-                    秒传命中 = True
-            elif f.get("字段号") == 3:
-                uKey = f.get("值") or ""
-            elif f.get("字段号") == 4:
+            号 = f.get("字段号")
+            if 号 == 3:                      # 服务器列表（repeated）
                 h = 造.解包(f.get("值") or "")
                 if h:
                     址 = h.取string(1) or ""
                     口 = h.取varint(2) or 0
                     if 址:
                         主机们.append({"址": 址, "port": 口})
-            elif f.get("字段号") == 8:
+            elif 号 == 4:                    # 上传凭证（repeated），.4.1 里含 uKey
+                h = 造.解包(f.get("值") or "")
+                if h:
+                    uKey = uKey or (h.取bytes_hex(1) or "")
+            elif 号 == 6:                    # 图片元素块（塞进消息的就是这个的字节）
                 图元素 = f.get("值") or ""
+                秒传命中 = True              # 服务端给了图元素 = 图已就绪（秒传/已传）
+            elif 号 == 8:                    # 上传凭证块，.8.29.30 = rkey
+                h = 造.解包(f.get("值") or "")
+                if h:
+                    rkey = h.取string(30) or rkey
     return {"秒传命中": 秒传命中, "uKey": uKey, "上传主机": 主机们, "图元素": 图元素}
 
 

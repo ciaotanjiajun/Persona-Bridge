@@ -48,7 +48,7 @@ def _起QQ(本层, 账号):
     main.py 读 QQ_ACCOUNT/QQ_NICKNAME/BOT_URL/QQ_ACTION_PORT/QQ_ACTION_TOKEN/
     QQ_RUNTIME_DIR，除 QQ_ACCOUNT 外都有默认值，故只必设账号（与旧 Rust 端同一套 env）。
     """
-    入口 = os.path.join(本层, "协议库", "main.py")
+    入口 = os.path.join(本层, "协议库", "协议启动.py")
     if not os.path.isfile(入口):
         print("找不到 Python 协议端：%s" % 入口, file=sys.stderr)
         sys.exit(1)

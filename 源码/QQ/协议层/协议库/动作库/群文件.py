@@ -205,7 +205,7 @@ def 群分享链接(原, params):
     r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群分享链接被拒：%s" % r.get("文案"))
-    from query import 转字典
+    from 查询 import 转字典
     return _好({"结构": 转字典(r.get("正文_hex", ""), 0), "字节数": len(bytes.fromhex(r.get("正文_hex", "")))})
 
 
@@ -216,7 +216,7 @@ def 群标签(原, params):
     r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群标签被拒：%s" % r.get("文案"))
-    from query import 转字典
+    from 查询 import 转字典
     return _好({"结构": 转字典(r.get("正文_hex", ""), 0), "字节数": len(bytes.fromhex(r.get("正文_hex", "")))})
 
 
@@ -229,7 +229,7 @@ def 群待办(原, params):
     r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群待办被拒：%s" % r.get("文案"))
-    from query import 转字典
+    from 查询 import 转字典
     return _好({"结构": 转字典(r.get("正文_hex", ""), 0), "字节数": len(bytes.fromhex(r.get("正文_hex", "")))})
 
 
@@ -270,7 +270,7 @@ def 上传群文件(原, params):
     路 = params.get("file") or params.get("path") or ""
     if not 群号 or not 路:
         return _错(1400, "缺 group_id / file")
-    import highway
+    import 高速通道
     try:
         数据 = highway._readfile(路)
     except Exception as e:                                        # noqa: BLE001
