@@ -173,6 +173,15 @@ class 浏览器:
                                open_timeout=15, legacy=True)
         self.命令("Page.enable")
         self.命令("Runtime.enable")
+        if headless:
+            # 关键：无头下必须设 device metrics，否则 getBoundingClientRect 坐标
+            # 跟 Input.dispatchMouseEvent 点击坐标对不齐 → 点击点偏 → 写接口不触发。
+            # （puppeteer 的 defaultViewport 底层就是这个；之前只设 --window-size 不够。）
+            try:
+                self.命令("Emulation.setDeviceMetricsOverride", {
+                    "width": int(宽), "height": int(高), "deviceScaleFactor": 1, "mobile": False})
+            except Exception:                                # noqa: BLE001
+                pass
         if UA:
             self.命令("Network.enable")
             self.命令("Network.setUserAgentOverride", {"userAgent": UA})

@@ -93,9 +93,9 @@ def _登录校验JS(common):
         ".catch(()=>({uid:'',昵称:'',错:true}))")
 
 
-def 起浏览器(资料目录, 地址, cookie文件="", 有头=False):
+def 起浏览器(资料目录, 地址, cookie文件="", 有头=False, 宽=1440, 高=900):
     """起浏览器 + 注登录态 + 打开地址 + 验登录。返回 (页器, 登录者dict)。"""
-    页器 = cdp.浏览器(资料目录=资料目录, headless=not 有头, UA=UA)
+    页器 = cdp.浏览器(资料目录=资料目录, headless=not 有头, UA=UA, 宽=宽, 高=高)
     try:
         if cookie文件 and os.path.isfile(cookie文件):
             原 = {}
@@ -434,7 +434,7 @@ def 点互动(页器, 哪个, 想开):
 def 互动(资料, 哪个, 想开, 作品id="", cookie文件="", 有头=False):
     中文 = {"点赞": ("赞", True), "取消赞": ("赞", False), "收藏": ("藏", True), "取消收藏": ("藏", False)}[哪个]
     try:
-        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头)
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头, 高=2400)
     except Exception as e:                                        # noqa: BLE001
         return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
     try:
