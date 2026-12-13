@@ -259,12 +259,80 @@ def 查单个表情(原, params):
     return 拉系统表情(原, params)
 
 
-def 加收藏表情(原, params):
-    """add_favorite_sticker —— BDH 上传（_组BDH请求 / _组表情头）。
+def _组BDH请求(uin, md5, 字节数):
+    """ImgStore.BDHExpressionRoam 请求体。"""
+    内尾 = 造.变长(1, 0) + 造.变长(2, 0) + 造.字节段(3, 文本="0")
+    内 = (造.变长(1, 0) + 造.变长(2, uin) + 造.含零变长(3, 0) + 造.字节段(4, 数据=md5)
+          + 造.变长(5, 字节数) + 造.变长(7, 2) + 造.含零变长(8, 0) + 造.变长(9, 1)
+          + 造.字节段(13, 文本="1.0.0") + 造.变长(16, 1)
+          + 造.字节段(1, 数据=内尾) + 造.变长(2, 1))
+    尾 = 造.字节段(1, 数据=内)
+    return (造.变长(1, 3) + 造.变长(2, 1) + 造.字节段(3, 数据=内)
+            + 造.变长(7, 9) + 造.字节段(1001, 数据=尾))
 
-    # TODO 翻译缺口：BDH/highway 上传，与 media 高速传输共用，需 highway 上传原语。
-    """
-    return _错(1500, "未实现：加收藏表情（BDH 上传原语未接）")
+
+def _组表情头(uin, 总长, md5, token, emoji_id):
+    """highway head（commandId=9）。serviceTicket 用 BDH token。"""
+    基 = (造.变长(1, 1) + 造.字节段(2, 文本=str(uin)) + 造.字节段(3, 文本="PicUp.DataUp")
+          + 造.变长(4, 1) + 造.变长(5, 0) + 造.变长(6, 总长) + 造.变长(7, 16) + 造.变长(8, 9))
+    段 = (造.变长(1, 0) + 造.含零变长(2, 总长) + 造.含零变长(3, 0) + 造.含零变长(4, 总长)
+          + 造.字节段(6, 数据=token) + 造.字节段(8, 数据=md5) + 造.字节段(9, 数据=md5))
+    emoji_wrap = 造.字节段(1, 文本=emoji_id)
+    return 造.字节段(1, 数据=基) + 造.字节段(2, 数据=段) + 造.字节段(3, 数据=emoji_wrap)
+
+
+def 加收藏表情(原, params):
+    """add_favorite_sticker —— BDH 上传：取会话→BDHExpressionRoam申请token→highway一帧。"""
+    路 = params.get("file") or params.get("path") or ""
+    if not 路:
+        return _错(1400, "收藏表情要 file（本地图片路径）")
+    try:
+        数据 = open(路, "rb").read()
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1500, "读不到图片：%s" % e)
+    if not 数据:
+        return _错(1400, "图片是空的")
+    import highway
+    md5 = highway.算md5(数据)
+    uin = int(原.调("取自己账号") or 0)
+    emoji_id = "%s_0_0_0_%s_0_0" % (uin, md5.hex().upper())
+    会话 = highway.高速会话(原)
+    if 会话.get("status") != "ok":
+        return _错(1500, "取 highway 会话失败")
+    # BDHExpressionRoam 申请 token
+    体 = _组BDH请求(uin, md5, len(数据))
+    r = 原.调("发包", {"cmd": "ImgStore.BDHExpressionRoam", "body_hex": 体.hex(), "超时": 15.0, "裸": True})
+    if not r.get("正文_hex"):
+        return _错(1500, "BDHExpressionRoam 无应答")
+    根 = 造.解包(r.get("正文_hex", "") or "")
+    token = ""
+    for f in 根.全部字段():
+        if f.get("字段号") == 3 and f.get("类型") in ("bytes", "msg"):
+            三 = 造.解包(f.get("值") or "")
+            for g in (三.全部字段() if 三 else []):
+                if g.get("字段号") == 8 and g.get("类型") in ("bytes", "msg"):
+                    inner = 造.解包(g.get("值") or "")
+                    if inner:
+                        token = inner.取bytes_hex(8) or ""
+    if not token:
+        return _错(1500, "BDHExpressionRoam 响应里没 token")
+    # highway 上传一帧
+    头 = _组表情头(uin, len(数据), md5, bytes.fromhex(token), emoji_id)
+    帧 = highway.打包帧(头, 数据)
+    d = 会话["data"]
+    for s in (d.get("servers") or []):
+        try:
+            体段 = highway.发一帧(s["ip"], s["port"], uin, 帧, 40)
+            回头, _ = highway.解帧(体段) or (None, None)
+            if 回头 is None:
+                continue
+            根2 = 造.解包(回头.hex())
+            错误码 = 根2.取varint(3) or 0
+            if 错误码 == 0:
+                return _好({"emoji_id": emoji_id, "uploaded": True})
+        except Exception:                                        # noqa: BLE001
+            continue
+    return _错(1500, "加收藏表情 highway 上传失败")
 
 
 def _线转字典(正文_hex):
