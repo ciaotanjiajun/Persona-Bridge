@@ -64,7 +64,6 @@ import 登录            # noqa: E402
 import 私信            # noqa: E402
 import 登录页          # noqa: E402  纯 Python CDP 版的扫码登录（浏览器/登录页.py），不碰 node
 
-脚本 = os.path.join(mjs层, "扫码登录.mjs")
 # 这些格子是「协议端真要用到的」：sessionid 是登录凭证，ttwid/odin_tt 是设备指纹，
 # passport_csrf_token 与 sid_guard 一起决定写不写得了；msToken 会滚，有就带上。
 要的键 = ["sessionid", "sessionid_ss", "sid_guard", "ttwid", "msToken",
@@ -257,17 +256,6 @@ def main():
     资料 = os.path.join(目录, "浏览器资料")
     os.makedirs(资料, exist_ok=True)
 
-    if not 找node():
-        print("没找到 node。抖音登录这一步要靠 puppeteer 读浏览器 cookie，需要 node：\n"
-              "  · 装一个（发行版的 nodejs 包），或\n"
-              "  · 把便携版放到 ~/.local/share/nodejs/bin/node，或\n"
-              "  · 设 DOUYIN_NODE=/path/to/node 再跑一次\n"
-              "顺手记一句：浏览器资料目录是 %s —— 它就是登录态正本，别删。" % 资料)
-        return 2
-    if not 找puppeteer():
-        print("没找到 puppeteer（它只是驱动；浏览器本身用的是系统那份）。"
-              "设 DOUYIN_PUPPETEER=/path/to/node_modules/puppeteer 再跑一次。")
-        return 2
     if not o.只读 and not 找显示():
         print("没有显示（DISPLAY / WAYLAND_DISPLAY 都是空的）—— 这次要在窗口里扫码，"
               "在没有桌面的会话里跑不起来。")

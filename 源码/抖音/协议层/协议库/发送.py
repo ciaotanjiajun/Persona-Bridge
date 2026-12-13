@@ -45,7 +45,6 @@ import 扫码登录
 import 浏览器登录态        # noqa: E402
 import 私信页          # noqa: E402  纯 Python CDP 版的浏览器桥（浏览器/私信页.py），不碰 node
 
-脚本 = os.path.join(mjs层, "浏览器桥.mjs")
 
 # 一份 profile 一条队：同一个进程内用线程锁，跨进程用 flock。
 _进程内锁 = threading.Lock()
