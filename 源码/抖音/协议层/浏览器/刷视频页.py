@@ -1114,6 +1114,66 @@ def 直播弹幕动作(资料, 房间, 话, cookie文件="", 有头=False):
         页器.关()
 
 
+_JS读评论 = r"""
+((个) => {
+  const 列 = document.querySelector('[data-e2e="comment-list"]');
+  if (!列) return [];
+  return [...列.querySelectorAll('[data-e2e="comment-item"]')].slice(0, 个)
+    .map((e) => String(e.innerText || '').replace(/\s+/g, ' ').trim());
+})( DESCRIBE )
+"""
+
+
+def 读评论(页器, 最多=30):
+    try:
+        return 页器.求值(_JS读评论.replace("DESCRIBE", str(int(最多)))) or []
+    except Exception:                                             # noqa: BLE001
+        return []
+
+
+def 读评论动作(资料, 作品id="", cookie文件="", 有头=False):
+    """读一条作品的评论（给机器人当「大家说什么」上下文）。抖音按热度排，两屏封顶。"""
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头, 高=2400)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            return {"ok": False, "没登录": True, "说明": "没登录——先扫码登录"}
+        if str(作品id or "").isdigit() and 10 <= len(str(作品id)) <= 30:
+            页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
+        else:
+            页器.导航(推荐页, 到超时=60)
+        等就绪(页器, 20)
+        页器.等(3)
+        打开评论面板(页器)
+        for _ in range(6):
+            条 = 页器.求值("document.querySelectorAll('[data-e2e=\"comment-item\"]').length") or 0
+            if int(条) >= 3:
+                break
+            页器.等(1)
+        前 = 读评论(页器, 30)
+        if len(前) < 12:
+            区 = 页器.求值(
+                "(() => { const 列 = document.querySelector('[data-e2e=\"comment-list\"]');"
+                "const r = 列 ? 列.getBoundingClientRect() : null; if(!r) return null;"
+                "return { x: Math.round(r.x+Math.min(200,r.width/2)), y: Math.round(Math.min(innerHeight-60, Math.max(60, r.y+40))) }; })()")
+            if 区:
+                for _ in range(2):
+                    页器.移(区["x"], 区["y"])
+                    页器.命令("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 区["x"], "y": 区["y"],
+                                                        "deltaX": 0, "deltaY": 900})
+                    页器.等(1.5)
+        列表 = 读评论(页器, 30)
+        return {"ok": len(列表) > 0, "作品id": 作品id, "条数": len(列表), "评论们": 列表,
+                "登录": 登录者.get("昵称", ""),
+                "说明": "抖音按热度排，只给这一屏能读到的" if 列表 else "评论列表没读到（没登录/关评论/改版）"}
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": str(e)[:200]}
+    finally:
+        页器.关()
+
+
 def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False,
         作品="", 张=4, 质量=70, 到="", 文字="", 用户="", 房间=""):
     if 模式 == "看":
@@ -1138,6 +1198,8 @@ def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最�
         return 弹幕动作(资料, 作品id=作品, 话=文字, cookie文件=cookie文件, 有头=有头)
     if 模式 == "直播弹幕":
         return 直播弹幕动作(资料, 房间=房间, 话=文字, cookie文件=cookie文件, 有头=有头)
+    if 模式 == "评论们":
+        return 读评论动作(资料, 作品id=作品, cookie文件=cookie文件, 有头=有头)
     return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
             "看/下一条/自动刷/直播间们 已可用" % 模式}
 
@@ -1159,10 +1221,10 @@ def main(argv=None):
     a.add_argument("--用户", default="")
     a.add_argument("--房间", default="")
     g = a.add_mutually_exclusive_group(required=True)
-    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕"):
+    for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕", "评论们"):
         g.add_argument("--" + m, action="store_true")
     o = a.parse_args(argv)
-    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕") if getattr(o, m))
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们", "抽帧", "点赞", "取消赞", "收藏", "取消收藏", "评论", "删评论", "关注", "取关", "弹幕", "直播弹幕", "评论们") if getattr(o, m))
     答 = 干活(o.profile, 模式, cookie文件=o.cookie,
              次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头,
              作品=o.作品, 张=o.张, 质量=o.质量, 到=o.到, 文字=o.文字, 用户=o.用户, 房间=o.房间)
