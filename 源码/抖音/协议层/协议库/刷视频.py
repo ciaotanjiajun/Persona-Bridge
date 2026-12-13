@@ -42,9 +42,12 @@ mjs层 = os.path.join(os.path.dirname(本层), "浏览器")
 for _p in (本层, os.path.join(连接根, "源码", "OneBot")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+if mjs层 not in sys.path:
+    sys.path.insert(0, mjs层)
 
 import 层路径          # noqa: E402
 import 扫码登录        # noqa: E402   ← 找 node / 找 puppeteer 用它那一份
+import 刷视频页        # noqa: E402   ← 纯 Python CDP 版（看/下一条/自动刷/直播间们），不碰 node
 import 浏览器登录态    # noqa: E402   ← cookie 临时文件（两个桥共用一份实现）
 
 脚本 = os.path.join(mjs层, "刷视频.mjs")
@@ -92,53 +95,18 @@ def _开锁文件(账号目录):
 def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 用户="",
       最短秒=0, 最长秒=0, 有头=False, 超时=240, 截图="",
       张=0, 质量=0, 到=""):
-    """调一次桥，返回它那格 JSON。这是唯一进出的地方。"""
+    """调一次浏览器桥，返回它那格 JSON。这是唯一进出的地方。
+
+    看 / 下一条 / 自动刷 / 直播间们 → 纯 Python CDP（刷视频页.py，不碰 node）；
+    其余写操作（点赞/收藏/关注/评论/弹幕/直播弹幕/抽帧）→ 仍走 刷视频.mjs（node）。
+    """
     资料 = 资料目录(账号目录)
     if not os.path.isdir(资料):
         raise 桥失败("这个号还没有浏览器资料目录（%s）—— 先跑一次 扫码登录.py" % 资料,
                    类别=桥失败.没登录)
-    node = 扫码登录.找node()
-    if not node:
-        raise 桥失败("没找到 node（刷视频要走 puppeteer）", 类别=桥失败.起不来)
-    puppeteer = 扫码登录.找puppeteer()
-    if not puppeteer:
-        raise 桥失败("没找到 puppeteer（它只是驱动；浏览器用的是系统那份）", 类别=桥失败.起不来)
+    纯PY = 模式 in ("--看", "--下一条", "--自动刷", "--直播间们")
 
-    命令 = [node, 脚本, "--profile", 资料, 模式]
-    if 文字:
-        命令 += ["--文字", str(文字)]
-    if 作品:
-        命令 += ["--作品", str(作品)]
-    if 用户:
-        命令 += ["--用户", str(用户)]
-    if 房间:
-        命令 += ["--房间", str(房间)]
-    if 次 and 次 != 1:
-        命令 += ["--次", str(int(次))]
-    if 条数:
-        命令 += ["--条数", str(int(条数))]
-    if 最短秒:
-        命令 += ["--最短秒", str(float(最短秒))]
-    if 最长秒:
-        命令 += ["--最长秒", str(float(最长秒))]
-    if 有头:
-        命令 += ["--有头"]
-    if 张:
-        命令 += ["--张", str(int(张))]
-    if 质量:
-        命令 += ["--质量", str(int(质量))]
-    if 到:
-        命令 += ["--到", str(到)]
-    if 截图:
-        命令 += ["--截图", 截图]
-    环境 = dict(os.environ, DOUYIN_PUPPETEER=puppeteer)
-
-    # 登录态：把 yaml 里那份 cookie 交给桥，**每次起浏览器都注一遍**。
-    # 为什么不靠 profile 的 cookie 库：sessionid 是会话 cookie，浏览器一关库里就没了
-    # （2026-11-26 实测），而下一次进来时「游客点赞」的表现是「前端变蓝、接口回
-    # is_digg=1、服务端不算数」—— 看不出来，只能白查。
     cookie柄 = 浏览器登录态.cookie临时文件(账号目录)
-
     柄 = _开锁文件(账号目录)
     开抢 = time.time()
     有了 = _进程内锁.acquire(timeout=max(1, 超时))
@@ -151,6 +119,7 @@ def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 
                 pass
         raise 桥失败("这个号的浏览器正被本进程的另一件事用着，等了 %d 秒没等到" % 超时,
                    类别=桥失败.被占用)
+    答 = None
     try:
         if 柄:
             while True:
@@ -162,10 +131,51 @@ def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 
                         raise 桥失败("这个号的浏览器资料正被另一个进程占着（扫码/发私信那个），"
                                    "等了 %d 秒没等到" % 超时, 类别=桥失败.被占用) from None
                     time.sleep(1)
-        if cookie柄:
-            命令 += ["--cookie", cookie柄.name]
-        结果 = subprocess.run(命令, capture_output=True,
-                            timeout=max(90, min(超时, 300) + 120), env=环境)
+        if 纯PY:
+            答 = 刷视频页.干活(资料, 模式.lstrip("-"),
+                             cookie文件=(cookie柄.name if cookie柄 else ""),
+                             次=int(次 or 1), 条数=int(条数 or 10),
+                             最短秒=float(最短秒 or 5), 最长秒=float(最长秒 or 20),
+                             有头=bool(有头))
+        else:
+            node = 扫码登录.找node()
+            if not node:
+                raise 桥失败("没找到 node（刷视频的写操作还走 puppeteer）", 类别=桥失败.起不来)
+            puppeteer = 扫码登录.找puppeteer()
+            if not puppeteer:
+                raise 桥失败("没找到 puppeteer（它只是驱动；浏览器用的是系统那份）", 类别=桥失败.起不来)
+            命令 = [node, 脚本, "--profile", 资料, 模式]
+            for 键, 值 in (("--文字", 文字), ("--作品", 作品), ("--用户", 用户), ("--房间", 房间),
+                          ("--截图", 截图), ("--到", 到)):
+                if 值:
+                    命令 += [键, str(值)]
+            if 次 and 次 != 1:
+                命令 += ["--次", str(int(次))]
+            if 条数:
+                命令 += ["--条数", str(int(条数))]
+            if 最短秒:
+                命令 += ["--最短秒", str(float(最短秒))]
+            if 最长秒:
+                命令 += ["--最长秒", str(float(最长秒))]
+            if 有头:
+                命令 += ["--有头"]
+            if 张:
+                命令 += ["--张", str(int(张))]
+            if 质量:
+                命令 += ["--质量", str(int(质量))]
+            环境 = dict(os.environ, DOUYIN_PUPPETEER=puppeteer)
+            if cookie柄:
+                命令 += ["--cookie", cookie柄.name]
+            结果 = subprocess.run(命令, capture_output=True,
+                                timeout=max(90, min(超时, 300) + 120), env=环境)
+            原 = 结果.stdout.decode("utf-8", "replace")
+            if "{" not in 原:
+                raise 桥失败("桥没回话：%s" % (结果.stderr.decode("utf-8", "replace")[-300:] or "（两边都空）"),
+                           类别=桥失败.起不来)
+            try:
+                答 = json.loads(原[原.find("{"):])
+            except Exception:                                # noqa: BLE001
+                raise 桥失败("桥回的不是 JSON：%s" % 原[:200], 类别=桥失败.起不来) from None
     except subprocess.TimeoutExpired:
         raise 桥失败("桥超时（%d 秒没回话）—— 页面卡住或被风控" % 超时, 类别=桥失败.没发出去) from None
     finally:
@@ -184,18 +194,14 @@ def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 
         if 有了:
             _进程内锁.release()
 
-    原 = 结果.stdout.decode("utf-8", "replace")
-    if "{" not in 原:
-        raise 桥失败("桥没回话：%s" % (结果.stderr.decode("utf-8", "replace")[-300:] or "（两边都空）"),
-                   类别=桥失败.起不来)
-    try:
-        答 = json.loads(原[原.find("{"):])
-    except Exception:                                        # noqa: BLE001
-        raise 桥失败("桥回的不是 JSON：%s" % 原[:200], 类别=桥失败.起不来) from None
+    if 答 is None:
+        raise 桥失败("桥没返回结果", 类别=桥失败.起不来)
     if 答.get("占用"):
         raise 桥失败(答.get("说明") or "浏览器资料被占用", 类别=桥失败.被占用, 原=答)
+    if 答.get("没登录"):
+        raise 桥失败("这个浏览器资料没登录（%s）—— 跑一次 扫码登录.py" % (答.get("说明") or ""),
+                   类别=桥失败.没登录, 原=答)
     return 答
-
 
 # ---------------------------------------------------------------- 动作
 def 看(账号目录, **kw):

@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""刷视频页.py —— 抖音推荐流「刷」和「看」的浏览器层（纯 Python CDP 版）。
+
+替代 刷视频.mjs 的**只读/滚动主干**：看（当前作品）/下一条/自动刷/直播间们/等就绪。
+不碰 node/puppeteer。
+
+⚠️ 写操作（点赞/收藏/关注/评论/弹幕/直播弹幕/抽帧）尚未移植——那些是**真实可见动作**，
+需要谨慎逐条验证；本文件先覆盖机器人「刷抖音」用的主干（看/翻/列直播间）。
+
+用法（一般由 刷视频.py 调）：
+    python3 刷视频页.py --profile <dir> --cookie <json> --看
+    python3 刷视频页.py --profile <dir> --cookie <json> --下一条 --次 3
+    python3 刷视频页.py --profile <dir> --cookie <json> --自动刷 --条数 5
+    python3 刷视频页.py --profile <dir> --cookie <json> --直播间们
+输出：一行 JSON。
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cdp                                                        # noqa: E402
+
+COMMON = "device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1"
+推荐页 = "https://www.douyin.com/?recommend=1&from_nav=1"
+直播首页 = "https://live.douyin.com/"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+
+# ---------------------------------------------------------------- JS（照 刷视频.mjs 原样搬）
+_JS读推荐流 = r"""
+(() => {
+  const 卡 = document.querySelector('[data-e2e="feed-active-video"]');
+  const 标 = 卡 ? 卡.querySelector('video') : null;
+  const 大 = [...document.querySelectorAll('video')]
+    .filter((v) => v.getBoundingClientRect().width > 200);
+  const 在放 = 标 || 大.find((v) => !v.paused) || 大[0] || null;
+  const 数 = (s) => { const e = document.querySelector(s); return e ? String(e.innerText || '').replace(/\s+/g, ' ').trim() : ''; };
+  return {
+    作品id: 卡 ? String(卡.getAttribute('data-e2e-vid') || '') : '',
+    作者: 数('[data-e2e="feed-video-nickname"]'),
+    文案: 数('[data-e2e="video-desc"]').slice(0, 200),
+    评论数: 数('[data-e2e="feed-comment-icon"]'),
+    时长: 在放 ? Math.round(在放.duration || 0) : 0,
+    进度: 在放 ? Number((在放.currentTime || 0).toFixed(1)) : 0,
+    暂停: 在放 ? 在放.paused : null,
+    readyState: 在放 ? 在放.readyState : 0,
+    有弹幕框: !!document.querySelector('[data-e2e="danmaku-container"] input[placeholder*="弹幕"]'),
+    地址: location.href,
+  };
+})()
+"""
+_JS视频中心 = r"""
+(() => {
+  const 卡 = document.querySelector('[data-e2e="feed-active-video"]');
+  const v = 卡 ? 卡.querySelector('video') : document.querySelector('video');
+  const r = v ? v.getBoundingClientRect() : { x: 400, y: 300, width: 600, height: 400 };
+  return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+})()
+"""
+_JS就绪 = r"""
+(() => {
+  const v = [...document.querySelectorAll('video')].some((x) => x.readyState >= 2);
+  return v || location.href.includes('live.douyin.com');
+})()
+"""
+_JS直播间列表 = r"""
+(() => {
+  const 见 = [...document.querySelectorAll('a[href*="live.douyin.com/"]')];
+  const 出 = [];
+  for (const a of 见) {
+    const 路 = String(a.getAttribute('href') || '');
+    const m = /live\.douyin\.com\/(\d{4,30})/.exec(路);
+    if (!m) continue;
+    const 文 = String(a.innerText || '').replace(/\s+/g, ' ').trim();
+    if (出.some((x) => x.房间 === m[1])) continue;
+    出.push({ 房间: m[1], 卡片文字: 文.slice(0, 80) });
+  }
+  return JSON.stringify(出);
+})()
+"""
+
+
+def _登录校验JS(common):
+    return (
+        "fetch('/aweme/v1/web/user/profile/self/?" + common + "',{credentials:'include'})"
+        ".then(r=>r.json()).then(j=>{const u=(j&&j.user)||{};"
+        "return {status_code:j&&j.status_code,uid:String(u.uid||''),昵称:String(u.nickname||'')};})"
+        ".catch(()=>({uid:'',昵称:'',错:true}))")
+
+
+def 起浏览器(资料目录, 地址, cookie文件="", 有头=False):
+    """起浏览器 + 注登录态 + 打开地址 + 验登录。返回 (页器, 登录者dict)。"""
+    页器 = cdp.浏览器(资料目录=资料目录, headless=not 有头, UA=UA)
+    try:
+        if cookie文件 and os.path.isfile(cookie文件):
+            原 = {}
+            try:
+                with open(cookie文件, encoding="utf-8") as f:
+                    原 = json.load(f) or {}
+            except Exception:                                    # noqa: BLE001
+                原 = {}
+            要 = {k: v for k, v in 原.items() if v}
+            if 要:
+                页器.导航("https://www.douyin.com/", 到超时=60)
+                到点 = int(time.time()) + 30 * 86400
+                罐 = []
+                for 名, 值 in 要.items():
+                    for 域 in (".douyin.com", "www.douyin.com"):
+                        罐.append({"name": 名, "value": str(值), "domain": 域, "path": "/",
+                                   "secure": True, "httpOnly": True, "sameSite": "Lax", "expires": 到点})
+                try:
+                    页器.设cookie(罐)
+                except Exception:                                # noqa: BLE001
+                    pass
+        页器.导航(地址, 到超时=60)
+        登录者 = 页器.求值(_登录校验JS(COMMON), awaitPromise=True, 到超时=20) or {}
+        return 页器, (登录者 if isinstance(登录者, dict) else {})
+    except Exception:
+        页器.关()
+        raise
+
+
+def 读推荐流(页器):
+    try:
+        return 页器.求值(_JS读推荐流) or {}
+    except Exception:                                            # noqa: BLE001
+        return {}
+
+
+def 等就绪(页器, 秒=20):
+    for _ in range(int(秒)):
+        try:
+            if 页器.求值(_JS就绪):
+                return True
+        except Exception:                                        # noqa: BLE001
+            pass
+        页器.等(1)
+    return False
+
+
+def 切下一条(页器):
+    """滚轮翻一条；滚轮没翻过去兜底按 ArrowDown。回读作品id 变了算翻过去。"""
+    前 = 读推荐流(页器)
+    try:
+        框 = 页器.求值(_JS视频中心) or {"x": 400, "y": 300}
+        页器.移(框["x"], 框["y"])
+    except Exception:                                            # noqa: BLE001
+        pass
+    try:
+        页器.命令("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 400, "y": 300,
+                                             "deltaX": 0, "deltaY": 1000})
+    except Exception:                                            # noqa: BLE001
+        pass
+    后 = 前
+    for _ in range(12):
+        页器.等(0.7)
+        后 = 读推荐流(页器)
+        if 后.get("作品id") and 后.get("作品id") != 前.get("作品id"):
+            return {"翻了": True, "前": 前, "后": 后}
+    # 兜底：ArrowDown
+    try:
+        页器.按键("ArrowDown", "ArrowDown", 40)
+    except Exception:                                            # noqa: BLE001
+        pass
+    for _ in range(8):
+        页器.等(0.7)
+        后 = 读推荐流(页器)
+        if 后.get("作品id") and 后.get("作品id") != 前.get("作品id"):
+            return {"翻了": True, "前": 前, "后": 后, "靠": "ArrowDown"}
+    return {"翻了": False, "前": 前, "后": 后}
+
+
+# ---------------------------------------------------------------- 模式
+def 看(资料, cookie文件="", 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            页器.关()
+            return {"ok": False, "没登录": True, "说明": "浏览器里没登录（profile/self 的 uid 空）——先跑扫码登录",
+                    "原样": 登录者}
+        等就绪(页器, 25)
+        页器.等(2.5)
+        作品 = 读推荐流(页器)
+        状态 = {"ok": bool(作品.get("作品id")), "模式": "看", "登录": 登录者.get("昵称", ""),
+                "作品": 作品, "说明": "" if 作品.get("作品id") else "读不到当前作品 id（可能直播预告/广告位）"}
+        页器.关()
+        return 状态
+    except Exception as e:                                        # noqa: BLE001
+        页器.关()
+        return {"ok": False, "说明": str(e)[:200]}
+
+
+def _翻(资料, cookie文件, 次, 模式, 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            页器.关()
+            return {"ok": False, "没登录": True, "说明": "浏览器里没登录——先跑扫码登录", "原样": 登录者}
+        等就绪(页器, 25)
+        页器.等(2.5)
+        走 = []
+        当前 = 读推荐流(页器)
+        走.append({**当前, "停留秒": 0})
+        for i in range(次):
+            翻 = 切下一条(页器)
+            if not 翻.get("翻了"):
+                页器.关()
+                return {"ok": 模式 == "自动刷" and len(走) > 1, "模式": 模式, "登录": 登录者.get("昵称", ""),
+                        "翻了": len(走) - 1, "看到的": 走,
+                        "说明": "第 %d 次没翻过去（滚轮和↓都试了）——可能到底/被浮层挡住" % (i + 1)}
+            走.append({**翻["后"], "停留秒": 0})
+            当前 = 翻["后"]
+            页器.等(1.2)
+        页器.关()
+        return {"ok": True, "模式": 模式, "登录": 登录者.get("昵称", ""), "翻了": len(走) - 1, "看到的": 走}
+    except Exception as e:                                        # noqa: BLE001
+        页器.关()
+        return {"ok": False, "说明": str(e)[:200]}
+
+
+def 下一条(资料, cookie文件="", 次=1, 有头=False):
+    return _翻(资料, cookie文件, max(1, min(20, int(次))), "下一条", 有头)
+
+
+def 自动刷(资料, cookie文件="", 条数=10, 最短秒=5, 最长秒=20, 有头=False):
+    """连着刷 N 条：看→随机停→翻，一个会话。这里简化为「翻 N-1 次 + 随机停留」，不算评论。"""
+    import random
+    条数 = max(1, min(200, int(条数)))
+    最短秒 = max(1, float(最短秒))
+    最长秒 = max(最短秒, float(最长秒))
+    try:
+        页器, 登录者 = 起浏览器(资料, 推荐页, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        if not 登录者.get("uid"):
+            页器.关()
+            return {"ok": False, "没登录": True, "说明": "浏览器里没登录——先跑扫码登录", "原样": 登录者}
+        等就绪(页器, 25)
+        页器.等(2.5)
+        走 = [dict(读推荐流(页器), 停留秒=0)]
+        for i in range(max(0, 条数 - 1)):
+            停 = 最短秒 + random.random() * max(0, 最长秒 - 最短秒)
+            页器.等(停)
+            走[-1]["停留秒"] = round(停, 1)
+            翻 = 切下一条(页器)
+            if not 翻.get("翻了"):
+                break
+            走.append(dict(翻["后"], 停留秒=0))
+            页器.等(1.2)
+        if 走:
+            停 = 最短秒 + random.random() * max(0, 最长秒 - 最短秒)
+            页器.等(停)
+            走[-1]["停留秒"] = round(停, 1)
+        页器.关()
+        return {"ok": True, "模式": "自动刷", "登录": 登录者.get("昵称", ""), "翻了": len(走) - 1, "看到的": 走}
+    except Exception as e:                                        # noqa: BLE001
+        页器.关()
+        return {"ok": False, "说明": str(e)[:200]}
+
+
+def 直播间们(资料, cookie文件="", 有头=False):
+    try:
+        页器, 登录者 = 起浏览器(资料, 直播首页, cookie文件, 有头)
+    except Exception as e:                                        # noqa: BLE001
+        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
+    try:
+        页器.等(6)
+        房们 = []
+        try:
+            房们 = json.loads(页器.求值(_JS直播间列表) or "[]") or []
+        except Exception:                                        # noqa: BLE001
+            房们 = []
+        页器.关()
+        return {"ok": len(房们) > 0, "模式": "直播间们", "登录": 登录者.get("昵称", ""),
+                "个数": len(房们), "房间们": 房们[:30],
+                "说明": "" if 房们 else "直播首页没列出房间（可能没登录/改版）"}
+    except Exception as e:                                        # noqa: BLE001
+        页器.关()
+        return {"ok": False, "说明": str(e)[:200]}
+
+
+def 干活(资料, 模式, cookie文件="", 次=1, 条数=10, 最短秒=5, 最长秒=20, 有头=False):
+    if 模式 == "看":
+        return 看(资料, cookie文件, 有头)
+    if 模式 == "下一条":
+        return 下一条(资料, cookie文件, 次=次, 有头=有头)
+    if 模式 == "自动刷":
+        return 自动刷(资料, cookie文件, 条数=条数, 最短秒=最短秒, 最长秒=最长秒, 有头=有头)
+    if 模式 == "直播间们":
+        return 直播间们(资料, cookie文件, 有头)
+    return {"ok": False, "说明": "此模式（%s）纯 Python 版暂未移植（写操作需谨慎验证）；"
+            "看/下一条/自动刷/直播间们 已可用" % 模式}
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(description="抖音刷视频（纯 Python CDP，主干）")
+    a.add_argument("--profile", required=True)
+    a.add_argument("--cookie", default="")
+    a.add_argument("--有头", action="store_true")
+    a.add_argument("--次", type=int, default=1)
+    a.add_argument("--条数", type=int, default=10)
+    a.add_argument("--最短秒", type=float, default=5)
+    a.add_argument("--最长秒", type=float, default=20)
+    g = a.add_mutually_exclusive_group(required=True)
+    for m in ("看", "下一条", "自动刷", "直播间们"):
+        g.add_argument("--" + m, action="store_true")
+    o = a.parse_args(argv)
+    模式 = next(m for m in ("看", "下一条", "自动刷", "直播间们") if getattr(o, m))
+    答 = 干活(o.profile, 模式, cookie文件=o.cookie,
+             次=o.次, 条数=o.条数, 最短秒=o.最短秒, 最长秒=o.最长秒, 有头=o.有头)
+    print(json.dumps(答, ensure_ascii=False, indent=1))
+    sys.exit(0 if 答.get("ok") else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -259,9 +259,14 @@ class 浏览器:
 
     def 回车(self):
         """page.keyboard.press('Enter')。"""
+        self.按键("Enter", "Enter", 13)
+
+    def 按键(self, key, code=None, vk=0):
+        """page.keyboard.press(key)：按一下某个键（ArrowDown/Escape/Enter…）。"""
         for t in ("keyDown", "keyUp"):
-            self.命令("Input.dispatchKeyEvent", {"type": t, "key": "Enter", "code": "Enter",
-                                                "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13})
+            self.命令("Input.dispatchKeyEvent", {"type": t, "key": key, "code": code or key,
+                                                "windowsVirtualKeyCode": int(vk),
+                                                "nativeVirtualKeyCode": int(vk)})
 
     def 打字(self, 文本):
         """往当前焦点输入文本（Input.insertText，等价 puppeteer 的 page.keyboard.type 的插入）。"""
