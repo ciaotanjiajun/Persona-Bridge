@@ -115,13 +115,18 @@ def 设管理员(原, params):
 
 
 def 改群名(原, params):
-    """set_group_name：改群名。"""
+    """set_group_name：改群名。
+
+    群名走 0x89a_0(2202_0) settings #3（真机试探定位：#3 改名生效）。
+    以前错走 0x89a_15，被拒 retcode 1006。settings 造包照 group_settings._发89a 同款。
+    """
     群号 = params.get("group_id") or 0
     名 = params.get("group_name", params.get("name")) or ""
     if not 群号 or not 名:
         return _错(1400, "缺 group_id / group_name")
-    体 = 造.构造改群名(群号, 名)
-    包 = 造.构造Oidb(2202, 15, 体, 0)
+    settings = 造.字节段(3, 文本=名)          # settings #3 = 群名
+    段 = [造.变长(1, 群号), 造.字节段(2, 数据=settings)]
+    包 = 造.构造Oidb(2202, 0, 造.拼(*段), 0)
     return 原.调("发包解析", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
 
 
