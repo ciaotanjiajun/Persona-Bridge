@@ -13,7 +13,7 @@
 账号：QQ 号 / 平台 uid。不传就取 账号/<平台>/ 下第一个目录。
 
 各平台协议端形态（2026-12-10 更新）：
-- QQ        → Rust `qq-protocol` 二进制（Python 协议端已删，走环境变量 QQ_ACCOUNT）
+- QQ        → Python `main.py` 协议端（走环境变量 QQ_ACCOUNT）
 - 哔哩哔哩/抖音 → 仍是 Python `协议端.py`（走命令行 --账号）
 """
 import argparse
@@ -43,23 +43,22 @@ def _默认账号(平台目):
 
 
 def _起QQ(本层, 账号):
-    """QQ 走 Rust qq-protocol 二进制：设环境变量后 execv。
+    """QQ 走 Python 协议端 main.py：设环境变量后 execv。
 
-    Rust 端读 QQ_ACCOUNT/QQ_NICKNAME/BOT_URL/QQ_ACTION_PORT/QQ_ACTION_TOKEN/
-    QQ_RUNTIME_DIR，除 QQ_ACCOUNT 外都有默认值，故只必设账号。
+    main.py 读 QQ_ACCOUNT/QQ_NICKNAME/BOT_URL/QQ_ACTION_PORT/QQ_ACTION_TOKEN/
+    QQ_RUNTIME_DIR，除 QQ_ACCOUNT 外都有默认值，故只必设账号（与旧 Rust 端同一套 env）。
     """
-    二进制 = os.path.join(本层, "协议库", "qq-protocol")
-    if not os.path.isfile(二进制):
-        print("找不到 Rust 协议端二进制：%s（先 cargo build --release）" % 二进制,
-              file=sys.stderr)
+    入口 = os.path.join(本层, "协议库", "main.py")
+    if not os.path.isfile(入口):
+        print("找不到 Python 协议端：%s" % 入口, file=sys.stderr)
         sys.exit(1)
 
     os.chdir(本层)  # 跟 启动.sh 一致：WorkingDirectory = 协议层
     env = dict(os.environ)
     env.setdefault("QQ_ACCOUNT", 账号)
-    # 其余走 Rust 默认（昵称/投递地址/动作端口/运行时目录），要定制就外面 export
-    print("启动 QQ/%s 协议端（Rust qq-protocol）…" % 账号)
-    os.execve(二进制, [二进制], env)
+    # 其余走 main.py 默认（昵称/投递地址/动作端口/运行时目录），要定制就外面 export
+    print("启动 QQ/%s 协议端（Python main.py）…" % 账号)
+    os.execve(sys.executable, [sys.executable, 入口], env)
 
 
 def _起Python(本层, 账号):
@@ -90,7 +89,7 @@ def main():
     本层 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 平台目, "协议层")
 
     if 平台目 == "QQ":
-        _起QQ(本层, 账号)      # Rust qq-protocol
+        _起QQ(本层, 账号)      # Python main.py
     else:
         _起Python(本层, 账号)  # 哔哩哔哩 / 抖音：Python 协议端.py
 

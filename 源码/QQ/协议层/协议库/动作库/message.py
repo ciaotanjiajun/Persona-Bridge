@@ -3,12 +3,12 @@
 """message.py —— QQ 消息收发动作（Python 常变层）。
 
 分层（2026-12-12 用户定）：
-    协议原语（段→Elem 编码、构造 PbSendMsg、发包、解回执）→ **Rust**（不变、编译层）
+    协议原语（发包/收包/状态）→ **原语服务**（Python，经原语客户端调用）
     动作编排（收谁的、群/私聊判定、组回执）→ **Python**（常变、好改），本文件
 
 这里每个动作就是「编排几次调用 + 组 OneBot 结果 JSON」。
 编解码（段→Elem、PbSendMsg、解回执）在 **Python 造.py**（用户定：编解码也放 Python，
-字段号随手改）；发包/uid 查询这类传输与状态才走 Rust 原语。
+字段号随手改）；发包/uid 查询这类传输与状态才走原语（原语服务.py）。
 """
 
 import time
@@ -24,7 +24,7 @@ def _随机31():
 def 发消息(原, params):
     """send_msg / send_private_msg / send_group_msg → PbSendMsg。
 
-    原: 原语客户端.原语 实例（已连 Rust 原语服务）。
+    原: 原语客户端.原语 实例（已连原语服务）。
     """
     动作名 = params.get("_action") or "send_msg"
     文本 = params.get("message", params.get("raw_message"))
@@ -62,7 +62,7 @@ def 发消息(原, params):
             return _错(1404, "私聊发消息要先知道对方 uid（先让 TA 发条消息）")
         对方uid = uid
 
-    # 4. 构造 PbSendMsg（Python 造）+ 发包（Rust 传输）+ 解回执（Python 造）
+    # 4. 构造 PbSendMsg（Python 造）+ 发包（原语传输）+ 解回执（Python 造）
     包 = 造.构造请求多段(
         元素们,
         群号=群号 if 是群 else None,
