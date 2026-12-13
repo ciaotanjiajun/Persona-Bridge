@@ -31,6 +31,7 @@ _WEB_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 改口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_update"
 详情入口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
 列表口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6"
+列表口备 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
 权限值 = [1, 4, 16, 64, 128]
 
 
@@ -229,13 +230,20 @@ def 说说列表(原, params):
         "uin": 看谁, "hostuin": uin, "start": 起, "num": 限,
         "format": "json", "code_version": "1",
     }
-    r = 原.调("取网页", {"址": _带令牌(列表口, bkn), "体": _表单(体), "头": _请求头(凭据), "超时": 20})
-    if r.get("码") != 200:
-        return _错(1500, "说说列表被拒：HTTP %s" % r.get("码"))
-    回 = r.get("数据") or {}
-    if 回.get("code"):
-        return _错(回.get("code"), "说说列表被拒：code=%s" % 回.get("code"))
-    return _好(回.get("data") or {})
+    # 主路由撞限流（-3000）→ 切备用路由 taotao.qq.com（NRM 参考：主→备）
+    last = 1500
+    for 口 in (列表口, 列表口备):
+        r = 原.调("取网页", {"址": _带令牌(口, bkn), "体": _表单(体), "头": _请求头(凭据), "超时": 20})
+        if r.get("码") != 200:
+            last = 1500
+            continue
+        回 = r.get("数据") or {}
+        if not 回.get("code"):
+            return _好(回.get("data") or {})
+        last = 回.get("code")
+        if last != -3000:
+            break          # 非限流错误就别换路由了，直接报
+    return _错(last, "说说列表被拒：code=%s（主/备路由都试过）" % last)
 
 
 # ================================================================ qzone_ext（gotrpc）
