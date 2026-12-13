@@ -44,7 +44,11 @@ def _base64(数据):
 
 
 def _凭据(原):
-    """走 换cookie罐（ptlogin2 换 cookie 罐）拿 p_skey + bkn。"""
+    """走 换cookie罐（ptlogin2 换 cookie 罐）拿 p_skey + bkn + 完整 cookie 串。
+
+    关键：网页接口（emotion_cgi 系）要**完整 cookie**（含 skey/p_uin/uin），只给 p_skey 会被
+    判「请先登录空间」(subcode=-4001)。NRM qzone.ts 用 cookieToString(完整罐) —— 这里对齐。
+    """
     g = 原.调("换cookie罐", {"域名": "qzone.qq.com"}) or {}
     罐 = g.get("罐") or {}
     p_skey = 罐.get("p_skey") or 罐.get("skey") or ""
@@ -52,13 +56,46 @@ def _凭据(原):
         raise RuntimeError("拿不到 qzone.qq.com 的 p_skey")
     bkn = 原.调("算令牌", {"skey": p_skey})
     uin = 原.调("取自己账号") or ""
-    return {"p_skey": p_skey, "bkn": bkn, "uin": uin, "域": "qzone.qq.com"}
+    串 = g.get("串") or _拼cookie(罐)      # 完整 cookie 串（含 skey/p_uin/uin）
+    return {"p_skey": p_skey, "bkn": bkn, "uin": uin, "域": "qzone.qq.com", "串": 串, "罐": 罐}
+
+
+def _拼cookie(罐):
+    return "; ".join("%s=%s" % (k, v) for k, v in (罐 or {}).items() if v)
+
+
+def _urlenc_join(参):
+    return "&".join("%s=%s" % (_urlenc(k), _urlenc(v)) for k, v in (参 or {}).items())
+
+
+def _解析qzone(回, 文本=""):
+    """解 Qzone CGI 回包：可能是纯 JSON 或 JSONP（_preloadCallback(...)）。
+
+    NRM qzone.ts parseQzoneJson：JSONP 包一层回调，剥掉拿里面的对象。HTML 报错页当空。
+    """
+    if isinstance(回, dict) and 回:
+        return 回
+    t = (文本 or "").strip()
+    if not t:
+        return {}
+    # JSONP：_preloadCallback( {...} ) 或 callback( {...} )
+    import re as _re
+    m = _re.search(r"[A-Za-z_$][\w$]*\s*\((.*)\)\s*;?\s*$", t, _re.S)
+    if m:
+        t = m.group(1).strip()
+    try:
+        return _json.loads(t)
+    except Exception:                                            # noqa: BLE001
+        return {}
 
 
 def _请求头(凭据, uin=None, 来源=None):
     uin = uin or 凭据.get("uin")
+    # 优先用完整 cookie 串（含 skey/p_uin/uin），没有才退回 p_skey+p_uin
+    串 = 凭据.get("串") or ("p_skey=%s; p_uin=%s; uin=%s; skey=%s"
+                          % (凭据.get("p_skey"), uin, uin, 凭据.get("p_skey")))
     头 = {
-        "Cookie": "p_skey=%s; p_uin=%s" % (凭据.get("p_skey"), uin),
+        "Cookie": 串,
         "User-Agent": _WEB_UA,
         "Referer": 来源 or ("https://user.qzone.qq.com/%s" % uin),
     }
@@ -217,7 +254,11 @@ def 改说说权限(原, params):
 
 
 def 说说列表(原, params):
-    """get_qzone_feed / get_qzone_feeds —— 列表口 emotion_cgi_msglist_v6。"""
+    """get_qzone_feed / get_qzone_feeds —— 列表口 emotion_cgi_msglist_v6。
+
+    照 NRM qzone.ts legacyMsgListRoute：**GET + 完整 URL 参数 + jsonp + 完整 cookie**。
+    旧实现 POST form + 少参数 + 只 p_skey → 服务端判「请先登录空间」(-3000/-4001)。
+    """
     try:
         凭据 = _凭据(原)
     except RuntimeError as e:
@@ -226,23 +267,26 @@ def 说说列表(原, params):
     看谁 = params.get("user_id") or params.get("uin") or uin
     起 = params.get("start") or params.get("pos") or 0
     限 = params.get("count") or params.get("num") or 10
-    体 = {
-        "uin": 看谁, "hostuin": uin, "start": 起, "num": 限,
-        "format": "json", "code_version": "1",
-    }
-    # 主路由撞限流（-3000）→ 切备用路由 taotao.qq.com（NRM 参考：主→备）
+    # NRM legacyMsgListRoute 参数（GET，json/jsonp）
+    def _址(口, fmt):
+        参 = {"uin": 看谁, "ftype": "0", "sort": "0", "pos": str(起), "num": str(限),
+              "replynum": "100", "g_tk": str(bkn), "code_version": "1", "format": fmt}
+        if fmt == "jsonp":
+            参["callback"] = "_preloadCallback"
+            参["need_private_comment"] = "1"
+        return 口 + ("&" if "?" in 口 else "?") + _urlenc_join(参)
     last = 1500
-    for 口 in (列表口, 列表口备):
-        r = 原.调("取网页", {"址": _带令牌(口, bkn), "体": _表单(体), "头": _请求头(凭据), "超时": 20})
+    for 口, fmt in ((列表口, "jsonp"), (列表口备, "json")):
+        r = 原.调("取网页", {"址": _址(口, fmt), "体": None, "头": _请求头(凭据), "超时": 20, "原文": True})
         if r.get("码") != 200:
             last = 1500
             continue
-        回 = r.get("数据") or {}
+        回 = _解析qzone({}, r.get("原文") or "")
         if not 回.get("code"):
             return _好(回.get("data") or {})
         last = 回.get("code")
         if last != -3000:
-            break          # 非限流错误就别换路由了，直接报
+            break          # 非限流/登录错误就别换路由了，直接报
     return _错(last, "说说列表被拒：code=%s（主/备路由都试过）" % last)
 
 

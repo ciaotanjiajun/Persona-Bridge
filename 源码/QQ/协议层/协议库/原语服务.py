@@ -103,7 +103,9 @@ def 换cookie罐(域名):
                             罐[kk.strip()] = vv.strip()
         except Exception as e:                                    # noqa: BLE001
             调试["ptlogin"] = str(e)
-    if "p_skey" not in 罐:
+    # 0x102a_0 域密钥的 p_skey 才是「空间认」的凭证（ptlogin2 给的 p_skey 空间不认，判 -4001 请先登录空间）。
+    # 优先用它覆盖 —— 12-10 起「发说说失败」根因就是这里用了 ptlogin2 的错 p_skey。
+    try:
         表 = 域密钥(域名)
         值 = 表.get(域名)
         if not 值:
@@ -114,12 +116,14 @@ def 换cookie罐(域名):
         if 值:
             罐["p_skey"] = 值
             调试["p_skey来源"] = "oidb"
-    if "p_skey" in 罐 and "skey" not in 罐:
-        罐["skey"] = 罐["p_skey"]
-    罐["uin"] = 号
+    except Exception as e:                                        # noqa: BLE001
+        调试["域密钥"] = str(e)
     if "p_skey" not in 罐:
         调试["_原文"] = "p_skey 都没有"
         return None, "", 调试
+    if "skey" not in 罐 or 调试.get("p_skey来源") == "oidb":
+        罐["skey"] = 罐["p_skey"]
+    罐["uin"] = 号
     return 罐, _拼cookie(罐), 调试
 
 
