@@ -141,13 +141,18 @@ def 退群(原, params):
 
 
 def 设群备注(原, params):
-    """set_group_remark：设群备注。"""
+    """set_group_remark：设群备注（只有自己看得到）。
+
+    按 NRM 参考：SetGroupRemark **0xf16_1**(3862_1)，请求 { 1 inner{ 1 groupId, 3 remark }, 12 field12=0 }。
+    以前错走 0x89a_27(2202_27) 被拒。
+    """
     群号 = params.get("group_id") or 0
     备注 = params.get("remark") or ""
     if not 群号:
         return _错(1400, "缺 group_id")
-    体 = 造.构造设群备注(群号, 备注)
-    包 = 造.构造Oidb(2202, 27, 体, 0)
+    inner = 造.变长(1, 群号) + 造.字节段(3, 文本=备注)     # inner{1:groupId, 3:remark}
+    体 = 造.字节段(1, 数据=inner) + 造.变长(12, 0)          # {1:inner, 12:0}
+    包 = 造.构造Oidb(0xf16, 1, 体, 0)
     return 原.调("发包解析", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
 
 
