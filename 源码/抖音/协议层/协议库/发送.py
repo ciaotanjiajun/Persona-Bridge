@@ -36,13 +36,14 @@ mjs层 = os.path.join(os.path.dirname(本层), "浏览器")
 协议层 = os.path.dirname(本层)                    # …/连接/抖音/协议层
 平台根 = os.path.dirname(协议层)                  # …/连接/抖音
 连接根 = os.path.dirname(os.path.dirname(平台根))                  # …/连接
-for _p in (本层, os.path.join(连接根, "源码", "OneBot")):
+for _p in (本层, mjs层, os.path.join(连接根, "源码", "OneBot")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import 层路径          # noqa: E402
 import 扫码登录
-import 浏览器登录态        # noqa: E402   ← 找 node / 找 puppeteer 用它那一份，别抄第二份
+import 浏览器登录态        # noqa: E402
+import 私信页          # noqa: E402  纯 Python CDP 版的浏览器桥（浏览器/私信页.py），不碰 node
 
 脚本 = os.path.join(mjs层, "浏览器桥.mjs")
 
@@ -93,44 +94,20 @@ def _开锁文件(账号目录):
 
 def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=False,
       超时=180, 等列表秒=25, 截图=""):
-    """调一次桥，返回它那格 JSON。**这是唯一进出的地方。**
+    """调一次浏览器桥，返回它那格 JSON。**这是唯一进出的地方。**
 
-    排队逻辑：先拿进程内锁（同一进程里两个线程），再拿文件锁（跨进程），
-    拿不到就等最多 `超时` 秒 —— 等不到就明说「被占用」。
+    纯 Python CDP 版（浏览器/私信页.py），不依赖 node/puppeteer。
+    排队逻辑保留：先拿进程内锁（同进程两线程），再拿文件锁（跨进程）——一份 profile 只能一个浏览器。
     """
     资料 = 资料目录(账号目录)
     if not os.path.isdir(资料):
         raise 桥失败("这个号还没有浏览器资料目录（%s）—— 先跑一次 扫码登录.py" % 资料,
                    类别=桥失败.没登录)
-    node = 扫码登录.找node()
-    if not node:
-        raise 桥失败("没找到 node（抖音的发和认人要走 puppeteer）", 类别=桥失败.起不来)
-    puppeteer = 扫码登录.找puppeteer()
-    if not puppeteer:
-        raise 桥失败("没找到 puppeteer（它只是驱动；浏览器用的是系统那份）",
-                   类别=桥失败.起不来)
+    if 作品 or 提到 or 只试:
+        raise 桥失败("分享作品/@提及/只试 这几个高级功能暂未移植到纯 Python 版"
+                   "（日常私信收发不受影响）", 类别=桥失败.起不来)
 
-    命令 = [node, 脚本, "--profile", 资料, "--等列表", str(int(等列表秒))]
-    命令.append({"--列": "--列", "--读": "--读", "--发": "--发", "--分享": "--分享"}[模式])
-    if 到:
-        命令 += ["--到", str(到)]
-    if 文字:
-        命令 += ["--文字", str(文字)]
-    if 作品:
-        命令 += ["--作品", str(作品)]
-    if 只试:
-        命令.append("--不发")                     # 摆一遍、不按回车（测 @ 用，不真发）
-    if 提到:
-        # 只给「--发」用：发之前先在群里真 @ 这些人（名字是**页面上那一行**的名字）
-        命令 += ["--at", "，".join(str(x) for x in (提到 if isinstance(提到, (list, tuple))
-                                                   else [提到]))]
-    if 截图:
-        命令 += ["--截图", 截图]
-    环境 = dict(os.environ, DOUYIN_PUPPETEER=puppeteer)
-
-    # 登录态：私信也走同一份浏览器资料，同样「每次注一遍」（见 刷视频.py 里那段）。
     cookie柄 = 浏览器登录态.cookie临时文件(账号目录)
-
     fcntl_柄 = _开锁文件(账号目录)
     开抢 = time.time()
     有了进程内锁 = _进程内锁.acquire(timeout=max(1, 超时))
@@ -154,13 +131,8 @@ def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=Fa
                         raise 桥失败("这个号的浏览器资料正被另一个进程占着（扫码窗口？），"
                                    "等了 %d 秒没等到" % 超时, 类别=桥失败.被占用) from None
                     time.sleep(1)
-        if cookie柄:
-            命令 += ["--cookie", cookie柄.name]
-        结果 = subprocess.run(命令, capture_output=True,
-                            timeout=max(60, min(超时, 300) + 60), env=环境)
-    except subprocess.TimeoutExpired:
-        raise 桥失败("桥超时（%d 秒没回话）—— 页面卡住或被风控" % 超时,
-                   类别=桥失败.没发出去) from None
+        答 = 私信页.桥(资料, str(模式).lstrip("-"), 到=str(到 or ""), 文字=str(文字 or ""),
+                      cookie文件=(cookie柄.name if cookie柄 else ""), 等列表秒=int(等列表秒))
     finally:
         if cookie柄:
             try:
@@ -171,21 +143,12 @@ def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=Fa
         if fcntl_柄:
             try:
                 fcntl.flock(fcntl_柄, fcntl.LOCK_UN)
-                fcntl_柄.close()                          # 关文件也就释放了
+                fcntl_柄.close()
             except OSError:
                 pass
         if 有了进程内锁:
             _进程内锁.release()
 
-    原 = 结果.stdout.decode("utf-8", "replace")
-    if "{" not in 原:
-        # 桥一行 JSON 都没吐出来：stderr 里那句才是真原因（起不来最常见）
-        raise 桥失败("桥没回话：%s" % (结果.stderr.decode("utf-8", "replace")[-300:] or "（两边都空）"),
-                   类别=桥失败.起不来)
-    try:
-        答 = json.loads(原[原.find("{"):])
-    except Exception:                                        # noqa: BLE001
-        raise 桥失败("桥回的不是 JSON：%s" % 原[:200], 类别=桥失败.起不来) from None
     if 答.get("已登录") is False:
         raise 桥失败("这个浏览器资料没登录（%s）—— 跑一次 扫码登录.py" % (答.get("说明") or ""),
                    类别=桥失败.没登录, 原=答)

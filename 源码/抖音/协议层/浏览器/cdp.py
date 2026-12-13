@@ -251,6 +251,18 @@ class 浏览器:
         self.命令("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": int(x), "y": int(y),
                                               "button": "left", "clickCount": 1})
 
+    def 移(self, x, y, 步=6):
+        """page.mouse.move：分几步移到 (x,y)（hover 出菜单用）。"""
+        for i in range(1, int(步) + 1):
+            self.命令("Input.dispatchMouseEvent", {"type": "mouseMoved",
+                                                  "x": int(x * i / 步), "y": int(y * i / 步)})
+
+    def 回车(self):
+        """page.keyboard.press('Enter')。"""
+        for t in ("keyDown", "keyUp"):
+            self.命令("Input.dispatchKeyEvent", {"type": t, "key": "Enter", "code": "Enter",
+                                                "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13})
+
     def 打字(self, 文本):
         """往当前焦点输入文本（Input.insertText，等价 puppeteer 的 page.keyboard.type 的插入）。"""
         self.命令("Input.insertText", {"text": 文本})
