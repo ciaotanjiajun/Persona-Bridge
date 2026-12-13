@@ -209,10 +209,145 @@ def 试传一帧(原, params):
     return _错(1500, "试传失败：%s" % " | ".join(错们))
 
 
+def _pic_format(后缀):
+    return {"png": 1000, "jpg": 1001, "jpeg": 1001, "gif": 1002, "bmp": 1003}.get(后缀.lower(), 1000)
+
+
+def _量尺寸(数据):
+    """png/gif 头部直读宽高，其余回 (0,0)。"""
+    import struct
+    if len(数据) > 24 and 数据[:8] == b"\x89PNG\r\n\x1a\n":
+        宽 = struct.unpack(">I", 数据[16:20])[0]
+        高 = struct.unpack(">I", 数据[20:24])[0]
+        return 宽, 高
+    if len(数据) > 10 and 数据[:6] in (b"GIF87a", b"GIF89a"):
+        宽 = struct.unpack("<H", 数据[6:8])[0]
+        高 = struct.unpack("<H", 数据[8:10])[0]
+        return 宽, 高
+    return 0, 0
+
+
+def 看图(路径):
+    """读图片文件 → {size,md5,sha1,name,width,height,pic_format}。"""
+    import hashlib, os
+    数据 = open(路径, "rb").read()
+    if not 数据:
+        raise RuntimeError("文件是空的")
+    宽, 高 = _量尺寸(数据)
+    后缀 = os.path.splitext(路径)[1].lstrip(".")
+    return {
+        "path": os.path.abspath(路径), "size": len(数据),
+        "md5": hashlib.md5(数据).digest(), "sha1": hashlib.sha1(数据).digest(),
+        "name": os.path.basename(路径), "width": 宽, "height": 高,
+        "pic_format": _pic_format(后缀),
+    }
+
+
+def _附加业务信息(群号, 语音=False):
+    """NTV2ExtBizInfo：1 pic · 2 video · 3 ptt。"""
+    if 语音:
+        语音块 = 造.字节段(11, 数据=bytes([0x08, 0x00, 0x38, 0x00]))
+        if 群号:
+            语音块 += 造.字节段(13, 数据=bytes([0x9a, 0x01, 0x07, 0xaa, 0x03, 0x04, 0x08, 0x08, 0x12, 0x00]))
+        图 = 造.字节段(2, 文本="语音")
+        视频 = 造.字节段(1, 数据=b"")
+        return 造.字节段(1, 数据=图) + 造.字节段(2, 数据=视频) + 造.字节段(3, 数据=语音块)
+    摘要 = b"\xe5\x9b\xbe\xe7\x89\x87"   # "图片"
+    图 = 造.变长(1, 0) + 造.字节段(2, 数据=摘要)
+    扩展 = 造.变长(1, 0) + 造.字节段(9, 数据=摘要)
+    if 群号:
+        图 += 造.字节段(12, 数据=扩展)
+    else:
+        图 += 造.字节段(11, 数据=b"")
+    视频 = 造.字节段(1, 数据=b"")
+    语音 = 造.字节段(1, 数据=b"") + 造.字节段(2, 数据=b"") + 造.字节段(3, 数据=b"")
+    return 造.字节段(1, 数据=图) + 造.字节段(2, 数据=视频) + 造.字节段(3, 数据=语音)
+
+
+def 构造图片上传请求(图, 群号, 对方uid, 语音=False, 时长=0, 秒传=True, 客户端随机=0):
+    """NTV2UploadRichMediaReq 正文（照 media.rs 构造请求 117-205）。"""
+    文件类型 = 造.变长(1, 3 if 语音 else 1) + 造.变长(2, 0 if 语音 else 图["pic_format"]) + 造.变长(3, 0) + 造.变长(4, 1 if 语音 else 0)
+    文件信息 = (造.变长(1, 图["size"])
+                + 造.字节段(2, 文本=图["md5"].hex())
+                + 造.字节段(3, 文本=图["sha1"].hex())
+                + 造.字节段(4, 文本=图["name"])
+                + 造.字节段(5, 数据=文件类型)
+                + 造.变长(6, 0 if 语音 else 图["width"])
+                + 造.变长(7, 0 if 语音 else 图["height"])
+                + 造.变长(8, 时长 if 语音 else 0)
+                + 造.变长(9, 0 if 语音 else 1))
+    上传项 = 造.字节段(1, 数据=文件信息) + 造.变长(2, 0)
+    场景 = 造.变长(101, 2) + 造.变长(102, 3 if 语音 else 1) + 造.变长(200, 2 if 群号 else 1)
+    if 群号:
+        g = 造.变长(1, 群号)
+        场景 += 造.字节段(202, 数据=g)
+    else:
+        c = 造.变长(1, 2) + 造.字节段(2, 文本=对方uid or "")
+        场景 += 造.字节段(201, 数据=c)
+    common = 造.变长(1, 1) + 造.变长(2, 100)   # common.command=100
+    头 = 造.字节段(1, 数据=common) + 造.字节段(2, 数据=场景) + 造.字节段(3, 数据=造.变长(1, 2))
+    上传 = (造.字节段(1, 数据=上传项) + 造.变长(2, 1 if 秒传 else 0) + 造.变长(3, 0)
+            + 造.变长(4, 客户端随机) + 造.变长(5, 2 if 群号 else 1)
+            + 造.字节段(6, 数据=_附加业务信息(群号, 语音)) + 造.变长(7, 0) + 造.变长(8, 0))
+    return 造.字节段(1, 数据=头) + 造.字节段(2, 数据=上传)
+
+
+def 解析上传回包(正文):
+    """解 NTV2 上传回包：秒传命中 / uKey / 上传主机 / 图片元素。"""
+    根 = 造.解包(正文.hex() if isinstance(正文, (bytes, bytearray)) else 正文 or "")
+    上传 = None
+    for f in 根.全部字段():
+        if f.get("字段号") == 2 and f.get("类型") in ("bytes", "msg"):
+            上传 = 造.解包(f.get("值") or "")
+    秒传命中 = False
+    uKey = ""
+    主机们 = []
+    图元素 = ""
+    if 上传:
+        for f in 上传.全部字段():
+            if f.get("字段号") == 2:
+                t = 造.解包(f.get("值") or "")
+                if t and t.取字段(8):
+                    秒传命中 = True
+            elif f.get("字段号") == 3:
+                uKey = f.get("值") or ""
+            elif f.get("字段号") == 4:
+                h = 造.解包(f.get("值") or "")
+                if h:
+                    址 = h.取string(1) or ""
+                    口 = h.取varint(2) or 0
+                    if 址:
+                        主机们.append({"址": 址, "port": 口})
+            elif f.get("字段号") == 8:
+                图元素 = f.get("值") or ""
+    return {"秒传命中": 秒传命中, "uKey": uKey, "上传主机": 主机们, "图元素": 图元素}
+
+
 def 图片申请上传(原, params):
-    """q_raw_image_apply —— NTV2UploadRichMediaReq 申请上传（返回可发的 image 段）。"""
-    # TODO 翻译缺口：NTV2 图片上传申请（media.构造请求/解析上传回包）—— 细节见 media.rs 117-244
-    return _错(1500, "未实现：图片申请上传（NTV2 上传编排）")
+    """q_raw_image_apply —— 群 0x11c4_100 / 私聊 0x11c5_100 申请上传（返回可发的 image 段）。"""
+    路 = params.get("path") or params.get("file") or ""
+    if not 路:
+        return _错(1400, "缺 path")
+    try:
+        图 = 看图(路)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1404, "读不到图片：%s" % e)
+    群号 = params.get("group_id") or 0
+    对方uid = params.get("user_uid") or ""
+    语音 = bool(params.get("voice"))
+    秒传 = bool(params.get("try_fast", True))
+    import random
+    随机 = random.randint(1, 0x7FFFFFFF)
+    正文 = 构造图片上传请求(图, 群号, 对方uid, 语音, params.get("duration") or 0, 秒传, 随机)
+    命令号 = 0x11c4 if 群号 else 0x11c5
+    _包 = 造.构造Oidb(命令号, 100, 正文, 1)     # 保留位=1（uinForm）
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 12.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "图片申请上传被拒：%s" % r.get("文案"))
+    解析 = 解析上传回包(bytes.fromhex(r.get("正文_hex", "") or ""))
+    return _好({"图片": {k: 图[k] for k in ("size", "name", "width", "height", "pic_format")},
+               "秒传命中": 解析["秒传命中"], "uKey": 解析["uKey"],
+               "上传主机": 解析["上传主机"], "图元素_hex": 解析["图元素"]})
 
 
 def 私聊文件直链(原, params):
