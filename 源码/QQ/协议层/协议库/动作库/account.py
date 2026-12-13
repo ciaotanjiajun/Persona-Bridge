@@ -36,6 +36,32 @@ def 取登录信息(原, params):
     return _好({"user_id": int(原.调("取自己账号") or 0), "nickname": 原.调("昵称")})
 
 
+def 取自己资料(原, params):
+    """get_self_info —— 登录账号资料（OneBot v11）。
+
+    走 0xfe1_2 取自己详细资料，取不到就回退登录基础信息。字段名对齐 OneBot。
+    """
+    自己 = int(原.调("取自己账号") or 0)
+    基础 = {"user_id": 自己, "nickname": 原.调("昵称") or ""}
+    try:
+        uid = 原.调("取uid", {"uin": 自己}) or ""
+        if not uid:
+            return _好(基础)
+        体 = 造.拼(造.字节段(1, 文本=uid))
+        包 = 造.构造Oidb(0xfe1, 2, 体, 1)
+        r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
+        if r.get("业务码", 0) == 0:
+            资料 = _线转字典(原, r.get("正文_hex", "")) or {}
+            # 把常见资料字段并进基础，缺的保留基础值
+            for k in ("nickname", "sex", "age", "level", "city", "country",
+                      "province", "sign", "生日", "性别", "年龄", "等级", "签名"):
+                if k in 资料 and 资料[k] not in (None, ""):
+                    基础[k] = 资料[k]
+    except Exception:                                            # noqa: BLE001
+        pass  # 取详细资料失败不致命，回退基础信息
+    return _好(基础)
+
+
 def 取版本信息(原, params):
     """get_version_info。"""
     return _好({"app_name": "qq-protocol", "app_version": "py-actions",
@@ -320,6 +346,7 @@ def _线转字典(原, 正文_hex):
 动作表 = {
     "get_status": 取状态,
     "get_login_info": 取登录信息,
+    "get_self_info": 取自己资料,
     "get_version_info": 取版本信息,
     "get_version": 取版本信息,
     "get_cookies": 取cookie,
