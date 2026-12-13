@@ -32,6 +32,7 @@ _WEB_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 详情入口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
 列表口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6"
 列表口备 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
+好友动态口 = "https://h5.qzone.qq.com/proxy/domain/ic2.qzone.qq.com/cgi-bin/feeds/feeds3_html_more"
 权限值 = [1, 4, 16, 64, 128]
 
 
@@ -296,6 +297,186 @@ def 说说列表(原, params):
     return _错(last, "说说列表被拒：code=%s（主/备路由都试过）" % last)
 
 
+# ================================================================ 好友动态（feeds3_html_more，返回 JS 字面量）
+class _JsLiteral:
+    """极简 JS 字面量解析器（Qzone feeds3 回包是无引号键的 JS 对象，json.loads 解不了）。"""
+
+    def __init__(s, t):
+        s.t = t
+        s.i = 0
+        s.n = len(t)
+
+    def _ws(s):
+        while s.i < s.n and s.t[s.i] in " \t\r\n\ufeff":
+            s.i += 1
+
+    def parse(s):
+        s._ws()
+        return s._value()
+
+    def _value(s):
+        s._ws()
+        if s.i >= s.n:
+            raise ValueError("js eof")
+        c = s.t[s.i]
+        if c == "{":
+            return s._obj()
+        if c == "[":
+            return s._arr()
+        if c in "\"'":
+            return s._str()
+        st = s.i
+        while s.i < s.n and s.t[s.i] not in ",}]":
+            s.i += 1
+        tok = s.t[st:s.i].strip()
+        if tok == "true":
+            return True
+        if tok == "false":
+            return False
+        if tok in ("null", "undefined", ""):
+            return None
+        try:
+            return int(tok)
+        except ValueError:
+            try:
+                return float(tok)
+            except ValueError:
+                return tok
+
+    def _str(s):
+        q = s.t[s.i]
+        s.i += 1
+        out = []
+        mp = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "\\": "\\", "/": "/"}
+        while s.i < s.n:
+            c = s.t[s.i]
+            if c == "\\" and s.i + 1 < s.n:
+                out.append(mp.get(s.t[s.i + 1], s.t[s.i + 1]))
+                s.i += 2
+                continue
+            if c == q:
+                s.i += 1
+                return "".join(out)
+            out.append(c)
+            s.i += 1
+        return "".join(out)
+
+    def _key(s):
+        s._ws()
+        if s.t[s.i] in "\"'":
+            return s._str()
+        st = s.i
+        while s.i < s.n and s.t[s.i] != ":":
+            s.i += 1
+        return s.t[st:s.i].strip()
+
+    def _obj(s):
+        s.i += 1
+        d = {}
+        while True:
+            s._ws()
+            if s.i >= s.n or s.t[s.i] == "}":
+                s.i += 1
+                break
+            if s.t[s.i] == ",":
+                s.i += 1
+                continue
+            k = s._key()
+            s._ws()
+            if s.i < s.n and s.t[s.i] == ":":
+                s.i += 1
+            d[k] = s._value()
+            s._ws()
+            if s.i < s.n and s.t[s.i] == ",":
+                s.i += 1
+        return d
+
+    def _arr(s):
+        s.i += 1
+        a = []
+        while True:
+            s._ws()
+            if s.i >= s.n or s.t[s.i] == "]":
+                s.i += 1
+                break
+            if s.t[s.i] == ",":
+                s.i += 1
+                continue
+            a.append(s._value())
+            s._ws()
+            if s.i < s.n and s.t[s.i] == ",":
+                s.i += 1
+        return a
+
+
+def _js解(文本):
+    s = (文本 or "").strip()
+    i = s.find("{")
+    j = s.rfind("}")
+    if i < 0 or j <= i:
+        raise ValueError("没有 JSON 对象")
+    return _JsLiteral(s[i:j + 1]).parse()
+
+
+def _feed正文(html):
+    """从 feeds3 的 html（x3C 转义 + 标签）里抠说说正文：找 div.f-info 的文本。"""
+    import re as _re
+    if not html:
+        return ""
+    解 = _re.sub(r"x([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), html)
+    m = _re.search(r'class="f-info"[^>]*>(.*?)</div>', 解, _re.S)
+    文 = m.group(1) if m else ""
+    if not 文:
+        m2 = _re.search(r'class="f-ct"[^>]*>(.*?)</div>', 解, _re.S)
+        文 = m2.group(1) if m2 else ""
+    文 = _re.sub(r"<[^>]+>", "", 文)
+    文 = _re.sub(r"&nbsp;", " ", 文)
+    文 = _re.sub(r"\s+", " ", 文).strip()
+    return 文
+
+
+def 好友动态(原, params):
+    """get_qzone_feeds —— 好友动态流 feeds3_html_more（返回 data.feeds，供机器侧自动赞/评）。"""
+    try:
+        凭据 = _凭据(原)
+    except RuntimeError as e:
+        return _错(1404, str(e))
+    uin, bkn = 凭据["uin"], 凭据["bkn"]
+    页 = int(params.get("page_num") or params.get("pagenum") or 1)
+    量 = int(params.get("count") or 10)
+    量 = max(1, min(50, 量))
+    参 = {"uin": uin, "scope": "0", "view": "1", "filter": "all", "flag": "1",
+          "applist": "all", "pagenum": str(页), "count": str(量), "g_tk": str(bkn),
+          "format": "jsonp", "useutf8": "1", "outputhtmlfeed": "1"}
+    址 = (好友动态口 + "?" + _urlenc_join(参))
+    r = 原.调("取网页", {"址": 址, "体": None, "头": _请求头(凭据), "超时": 20, "原文": True})
+    if r.get("码") != 200:
+        return _错(1500, "好友动态被拒：HTTP %s" % r.get("码"))
+    try:
+        回 = _js解(r.get("原文") or "")
+    except Exception as e:                                    # noqa: BLE001
+        return _错(1500, "好友动态解析失败：%s" % e)
+    if 回.get("code"):
+        return _错(回.get("code"), "好友动态被拒：code=%s %s" % (回.get("code"), 回.get("message")))
+    原始 = ((回.get("data") or {}).get("data") or [])
+    流 = []
+    for f in 原始:
+        if not isinstance(f, dict):
+            continue
+        键 = f.get("key") or ""
+        if not 键:
+            continue
+        流.append({
+            "tid": 键, "uin": f.get("uin") or 0, "nickname": f.get("nickname") or "",
+            "time": f.get("abstime") or 0, "content": _feed正文(f.get("html") or ""),
+            "appid": f.get("appid") or 0,
+            "likecnt": f.get("likecnt") or 0, "commentcnt": f.get("commentcnt") or 0,
+        })
+    主 = ((回.get("data") or {}).get("main") or {})
+    有更多 = bool(主.get("hasMoreFeeds")) if isinstance(主, dict) else False
+    return _好({"feeds": 流, "has_more": 有更多})
+
+
 # ================================================================ qzone_ext（gotrpc）
 def _gotrpc(原, service, method, 命令, 子, 参):
     try:
@@ -373,7 +554,7 @@ def 空友评论(原, params):
     "get_qzone_detail": 看说说详情,
     "set_qzone_right": 改说说权限,
     "get_qzone_feed": 说说列表,
-    "get_qzone_feeds": 说说列表,
+    "get_qzone_feeds": 好友动态,
     "get_qzone_msg_list": 说说列表,
     "get_group_album_list": 取群相册,
     "get_qun_album_list": 取群相册,
