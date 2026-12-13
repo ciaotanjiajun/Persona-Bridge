@@ -236,11 +236,19 @@ def 设资料(原, params):
 
 
 def 设头像(原, params):
-    """set_qq_avatar —— highway 上传（cmdId=90）。
-
-    # TODO 翻译缺口：highway 上传，与 media 层共用，需 highway 上传原语。
-    """
-    return _错(1500, "未实现：设头像（highway 上传原语未接）")
+    """set_qq_avatar —— highway 上传（cmdId=90）。"""
+    路 = params.get("file") or params.get("path") or params.get("image") or ""
+    if not 路:
+        return _错(1400, "缺 file")
+    import highway
+    try:
+        数据 = highway._readfile(路)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1404, "读不到图片：%s" % e)
+    ok, 结果 = highway.分片上传(原, 数据, 90)     # cmdId=90 头像
+    if not ok:
+        return _错(1500, "上传头像失败：%s" % 结果)
+    return _好({"uploaded": True, "字节": 结果.get("字节")})
 
 
 def 设输入状态(原, params):

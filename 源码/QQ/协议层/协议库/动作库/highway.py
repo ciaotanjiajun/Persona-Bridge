@@ -209,6 +209,50 @@ def 试传一帧(原, params):
     return _错(1500, "试传失败：%s" % " | ".join(错们))
 
 
+def 分片上传(原, 数据, cmd_id, sig=b"", 扩展=b"", 分块大小=1024 * 512):
+    """highway 通用分片上传：文件切块循环发一帧到传完。返回 (ok, 错误/结果)。
+
+    复用 高速会话/组头/打包帧/发一帧/解帧。小文件单帧、大文件多帧。
+    """
+    会话 = 高速会话(原)
+    if 会话.get("status") != "ok":
+        return False, 会话.get("message") or "高速会话失败"
+    d = 会话["data"]
+    sig = sig or bytes(d.get("sigSession") or [])
+    服务器 = d.get("servers") or []
+    if not 服务器:
+        return False, "高速会话没给服务器"
+    uin = int(原.调("取自己账号") or 0)
+    文件md5 = 算md5(数据)
+    总长 = len(数据)
+    错们 = []
+    for s in 服务器:
+        try:
+            偏移 = 0
+            序号 = 0
+            while 偏移 < 总长:
+                块 = 数据[偏移:偏移 + 分块大小]
+                块md5 = 算md5(块)
+                头 = 组头(uin, cmd_id, 总长, 偏移, len(块), 块md5, 文件md5, sig, 扩展, 序号)
+                帧 = 打包帧(头, 块)
+                体段 = 发一帧(s["ip"], s["port"], uin, 帧, 40)
+                回头, _ = 解帧(体段) or (None, None)
+                if 回头 is None:
+                    return False, "%s:%s 回包不是 highway 帧" % (s["ip"], s["port"])
+                根 = 造.解包(回头.hex())
+                错误码 = 根.取varint(3) or 0
+                if 错误码 != 0:
+                    错们.append("%s:%s errorCode=%s" % (s["ip"], s["port"], 错误码))
+                    break
+                偏移 += len(块)
+                序号 += 1
+            else:
+                return True, {"ip": s["ip"], "port": s["port"], "字节": 总长, "块数": 序号}
+        except Exception as e:                                    # noqa: BLE001
+            错们.append("%s:%s %s" % (s["ip"], s["port"], e))
+    return False, "分片上传失败：%s" % " | ".join(错们)
+
+
 def _pic_format(后缀):
     return {"png": 1000, "jpg": 1001, "jpeg": 1001, "gif": 1002, "bmp": 1003}.get(后缀.lower(), 1000)
 
