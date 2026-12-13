@@ -276,10 +276,10 @@ def 设头像(原, params):
         return _错(1400, "缺 file")
     import 高速通道
     try:
-        数据 = highway._readfile(路)
+        数据 = 高速通道._readfile(路)
     except Exception as e:                                        # noqa: BLE001
         return _错(1404, "读不到图片：%s" % e)
-    ok, 结果 = highway.分片上传(原, 数据, 90)     # cmdId=90 头像
+    ok, 结果 = 高速通道.分片上传(原, 数据, 90)     # cmdId=90 头像
     if not ok:
         return _错(1500, "上传头像失败：%s" % 结果)
     return _好({"uploaded": True, "字节": 结果.get("字节")})

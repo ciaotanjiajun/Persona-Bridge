@@ -27,6 +27,52 @@ def _线转字典(正文_hex):
         return {}
 
 
+def _收尾内层错误(正文_hex):
+    """扫 0x6d9_4 收尾回包内层，找出被外层业务码=0 掩盖的真实错误文案。
+
+    真机实测：highway 没传完时，内层字段2/3 是 'file not upload complete' / 'send feed not all success' /
+    '请重试'（UTF-8 字节）。把这些非成功文案找出来，没有就返回空串（真成功）。
+    """
+    if not 正文_hex:
+        return ""
+    成功词 = ("success", "成功", "all success")
+    找到 = []
+
+    def _走(树):
+        for x in (树.全部字段() if 树 else []):
+            v = x.get("值")
+            # 只看 bytes/msg 字段里的 UTF-8 文案（错误信息都长这样）
+            if isinstance(v, str) and len(v) >= 4:
+                try:
+                    bs = bytes.fromhex(v) if all(c in "0123456789abcdefABCDEF" for c in v) else b""
+                    s = bs.decode("utf-8", "ignore").strip("\x00").strip()
+                except Exception:                                # noqa: BLE001
+                    s = ""
+                # 英文错误短语 / 中文提示，且不是成功词
+                if s and any(c.isalpha() or "\u4e00" <= c <= "\u9fff" for c in s) and len(s) < 80:
+                    低 = s.lower()
+                    if not any(w in 低 for w in 成功词):
+                        # 只收明确像错误提示的（含 not / 请 / retry / fail / complete 之类）
+                        if any(k in 低 for k in ("not ", "请", "retry", "fail", "error", "complete", "重试", "失败")):
+                            找到.append(s)
+            if x.get("类型") in ("bytes", "msg") and v and isinstance(v, str):
+                try:
+                    _走(造.解包(v))
+                except Exception:                                # noqa: BLE001
+                    pass
+
+    try:
+        _走(造.解包(正文_hex))
+    except Exception:                                            # noqa: BLE001
+        return ""
+    # 去重保序
+    见 = []
+    for s in 找到:
+        if s not in 见:
+            见.append(s)
+    return " | ".join(见)
+
+
 def 群文件数(原, params):
     """get_group_file_count —— 0x6d8_2（1752_2）。"""
     群号 = params.get("group_id") or 0
@@ -272,7 +318,7 @@ def 上传群文件(原, params):
         return _错(1400, "缺 group_id / file")
     import 高速通道
     try:
-        数据 = highway._readfile(路)
+        数据 = 高速通道._readfile(路)
     except Exception as e:                                        # noqa: BLE001
         return _错(1404, "本地找不到这个文件：%s" % e)
     if not 数据:
@@ -316,13 +362,13 @@ def 上传群文件(原, params):
     # ---- 第 2 步：highway commandId=71 传字节（已存在则跳过）----
     if not 已存在:
         自己uin = int(原.调("取自己账号") or 0)
-        会话 = highway.高速会话(原)
+        会话 = 高速通道.高速会话(原)
         if 会话.get("status") != "ok":
             return _错(1500, "取 highway 会话失败")
         d = 会话["data"]
         sig = bytes(d.get("sigSession") or [])
         扩展 = 造.组群文件扩展(名字, 大小, md5, check_key, file_key, 文件id, bus_id, 自己uin, 群号, 申主机, 申端口)
-        ok, 结果 = highway.分片上传(原, 数据, 71, sig=sig, 扩展=扩展, 分块大小=1024 * 1024)
+        ok, 结果 = 高速通道.分片上传(原, 数据, 71, sig=sig, 扩展=扩展, 分块大小=1024 * 1024)
         if not ok:
             return _错(1500, "传群文件字节失败：%s" % 结果)
 
@@ -331,6 +377,11 @@ def 上传群文件(原, params):
     r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 15.0, "裸": True})
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码", 1), "群文件收尾被拒：%s" % r.get("文案"))
+    # 服务端把真实失败藏在内层（外层业务码=0 但内层是 "file not upload complete" / "请重试"）——
+    # 不查内层就会假报成功（文件根本没进列表，跟发图「ok 但乱码」同病）。解内层看有无错误。
+    收尾错 = _收尾内层错误(r.get("正文_hex", ""))
+    if 收尾错:
+        return _错(1500, "群文件收尾失败：%s" % 收尾错)
     return _好({"file_id": 文件id, "已存在": 已存在})
 
 

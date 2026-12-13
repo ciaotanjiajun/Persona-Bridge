@@ -173,7 +173,7 @@ def 群禁言名单(原, params):
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
-    出 = query.取群成员列表(原, {"group_id": 群号})
+    出 = 查询.取群成员列表(原, {"group_id": 群号})
     if 出.get("status") != "ok":
         return 出
     现在 = int(time.time())
@@ -570,10 +570,10 @@ def 改群头像(原, params):
         return _错(1400, "缺 file")
     import 高速通道
     try:
-        数据 = highway._readfile(路)
+        数据 = 高速通道._readfile(路)
     except Exception as e:                                        # noqa: BLE001
         return _错(1404, "读不到图片：%s" % e)
-    ok, 结果 = highway.分片上传(原, 数据, 3000)   # cmdId=3000 群头像
+    ok, 结果 = 高速通道.分片上传(原, 数据, 3000)   # cmdId=3000 群头像
     if not ok:
         return _错(1500, "上传群头像失败：%s" % 结果)
     return _好({"uploaded": True, "群号": 群号, "字节": 结果.get("字节")})

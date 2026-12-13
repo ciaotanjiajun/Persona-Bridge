@@ -901,15 +901,24 @@ def 构造群文件上传完成(群号, 文件id, app_id, bus_id):
 
 
 def 组群文件扩展(文件名, 大小, md5, check_key, file_key, file_id, bus_id, 自己uin, 群号, 主机名, 端口):
-    """highway 71 群文件上传扩展字段（照 message_builder.rs 组群文件扩展）。"""
+    """highway 群/私文件上传扩展字段（FileUploadExt，照 NRM proto-defs/highway.ts 逐字段对齐）。
+
+    FileUploadExt{ entry:pb<100> FileUploadEntry, unknown200:pb<200> }
+      FileUploadEntry{ busiBuff:pb<100>, fileEntry:pb<200>, clientInfo:pb<300>,
+                       fileNameInfo:pb<400>, host:pb<500> FileUploadHostConfig }
+      FileUploadHostConfig{ hosts:pb_repeated<200> FileUploadHost }
+      FileUploadHost{ url:pb<1> FileUploadUrl{ unknown:1, host:2 }, port:pb<2> }
+    """
     业务 = 拼(变长(1, bus_id), 变长(100, 自己uin), 变长(200, 群号), 变长(400, 群号))
     文件项 = 拼(变长(100, 大小), 字节段(200, 数据=md5), 字节段(300, 数据=check_key),
                字节段(400, 数据=md5), 字节段(600, 文本=file_id), 字节段(700, 数据=file_key))
     客户端 = 拼(变长(100, 3), 字节段(200, 文本="100"), 变长(300, 3),
                字节段(400, 文本="1.1.1"), 变长(600, 4))
     名 = 字节段(100, 文本=文件名)
-    主机内 = 拼(变长(1, 1), 字节段(2, 文本=主机名), 变长(2, 端口))
-    主机 = 字节段(200, 数据=字节段(1, 数据=主机内))
+    # host 块：hosts<200>{ url<1>{unknown:1, host:2}, port:2 }（域名在 url.host，端口在 host.port）
+    址 = 拼(变长(1, 1), 字节段(2, 文本=主机名))
+    一台 = 拼(字节段(1, 数据=址), 变长(2, 端口))          # FileUploadHost{ url:1, port:2 }
+    主机 = 字节段(200, 数据=一台)                           # hosts repeated<200>
     项 = 拼(字节段(100, 数据=业务), 字节段(200, 数据=文件项), 字节段(300, 数据=客户端),
             字节段(400, 数据=名), 字节段(500, 数据=主机))
-    return 拼(变长(1, 100), 变长(2, 1), 字节段(100, 数据=项), 变长(200, 0))
+    return 拼(字节段(100, 数据=项), 变长(200, 0))           # FileUploadExt{ entry:100, unknown200:200 }

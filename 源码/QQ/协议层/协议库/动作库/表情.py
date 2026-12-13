@@ -297,10 +297,10 @@ def 加收藏表情(原, params):
     if not 数据:
         return _错(1400, "图片是空的")
     import 高速通道
-    md5 = highway.算md5(数据)
+    md5 = 高速通道.算md5(数据)
     uin = int(原.调("取自己账号") or 0)
     emoji_id = "%s_0_0_0_%s_0_0" % (uin, md5.hex().upper())
-    会话 = highway.高速会话(原)
+    会话 = 高速通道.高速会话(原)
     if 会话.get("status") != "ok":
         return _错(1500, "取 highway 会话失败")
     # BDHExpressionRoam 申请 token
@@ -320,12 +320,12 @@ def 加收藏表情(原, params):
         return _错(1500, "BDHExpressionRoam 响应里没 token")
     # highway 上传一帧
     头 = _组表情头(uin, len(数据), md5, bytes.fromhex(token), emoji_id)
-    帧 = highway.打包帧(头, 数据)
+    帧 = 高速通道.打包帧(头, 数据)
     d = 会话["data"]
     for s in (d.get("servers") or []):
         try:
-            体段 = highway.发一帧(s["ip"], s["port"], uin, 帧, 40)
-            回头, _ = highway.解帧(体段) or (None, None)
+            体段 = 高速通道.发一帧(s["ip"], s["port"], uin, 帧, 40)
+            回头, _ = 高速通道.解帧(体段) or (None, None)
             if 回头 is None:
                 continue
             根2 = 造.解包(回头.hex())
