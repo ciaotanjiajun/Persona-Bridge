@@ -50,7 +50,6 @@ import 扫码登录        # noqa: E402   ← 找 node / 找 puppeteer 用它那
 import 刷视频页        # noqa: E402   ← 纯 Python CDP 版（看/下一条/自动刷/直播间们），不碰 node
 import 浏览器登录态    # noqa: E402   ← cookie 临时文件（两个桥共用一份实现）
 
-脚本 = os.path.join(mjs层, "刷视频.mjs")
 _进程内锁 = threading.Lock()
 
 
@@ -98,7 +97,7 @@ def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 
     """调一次浏览器桥，返回它那格 JSON。这是唯一进出的地方。
 
     看 / 下一条 / 自动刷 / 直播间们 → 纯 Python CDP（刷视频页.py，不碰 node）；
-    其余写操作（点赞/收藏/关注/评论/弹幕/直播弹幕/抽帧）→ 仍走 刷视频.mjs（node）。
+    全部模式均已纯 Python 化，不再走 node。
     """
     资料 = 资料目录(账号目录)
     if not os.path.isdir(资料):
@@ -142,46 +141,8 @@ def 桥(账号目录, 模式, 文字="", 作品="", 房间="", 次=1, 条数=0, 
                              张=int(张 or 4), 质量=int(质量 or 70), 到=str(到 or "/tmp"),
                              文字=str(文字 or ""), 用户=str(用户 or ""), 房间=str(房间 or ""))
         else:
-            node = 扫码登录.找node()
-            if not node:
-                raise 桥失败("没找到 node（刷视频的写操作还走 puppeteer）", 类别=桥失败.起不来)
-            puppeteer = 扫码登录.找puppeteer()
-            if not puppeteer:
-                raise 桥失败("没找到 puppeteer（它只是驱动；浏览器用的是系统那份）", 类别=桥失败.起不来)
-            命令 = [node, 脚本, "--profile", 资料, 模式]
-            for 键, 值 in (("--文字", 文字), ("--作品", 作品), ("--用户", 用户), ("--房间", 房间),
-                          ("--截图", 截图), ("--到", 到)):
-                if 值:
-                    命令 += [键, str(值)]
-            if 次 and 次 != 1:
-                命令 += ["--次", str(int(次))]
-            if 条数:
-                命令 += ["--条数", str(int(条数))]
-            if 最短秒:
-                命令 += ["--最短秒", str(float(最短秒))]
-            if 最长秒:
-                命令 += ["--最长秒", str(float(最长秒))]
-            if 有头:
-                命令 += ["--有头"]
-            if 张:
-                命令 += ["--张", str(int(张))]
-            if 质量:
-                命令 += ["--质量", str(int(质量))]
-            环境 = dict(os.environ, DOUYIN_PUPPETEER=puppeteer)
-            if cookie柄:
-                命令 += ["--cookie", cookie柄.name]
-            结果 = subprocess.run(命令, capture_output=True,
-                                timeout=max(90, min(超时, 300) + 120), env=环境)
-            原 = 结果.stdout.decode("utf-8", "replace")
-            if "{" not in 原:
-                raise 桥失败("桥没回话：%s" % (结果.stderr.decode("utf-8", "replace")[-300:] or "（两边都空）"),
-                           类别=桥失败.起不来)
-            try:
-                答 = json.loads(原[原.find("{"):])
-            except Exception:                                # noqa: BLE001
-                raise 桥失败("桥回的不是 JSON：%s" % 原[:200], 类别=桥失败.起不来) from None
-    except subprocess.TimeoutExpired:
-        raise 桥失败("桥超时（%d 秒没回话）—— 页面卡住或被风控" % 超时, 类别=桥失败.没发出去) from None
+            # 所有刷视频模式都已纯 Python 化（刷视频页.py），不该走到这里；真到了就是漏了新模式。
+            raise 桥失败("未知刷视频模式：%s（应已纯Python化）" % 模式, 类别=桥失败.起不来)
     finally:
         if cookie柄:
             try:
