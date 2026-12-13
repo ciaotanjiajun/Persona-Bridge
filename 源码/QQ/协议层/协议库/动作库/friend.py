@@ -247,21 +247,25 @@ def 单向好友(原, params):
 
 # ================================================================ 注册（OneBot 标准名 + 别名）
 
-# ============ 好友/群申请列表（依赖 persistence 持久层，脚手架翻好后接）============
+# ============ 好友/群申请列表（接 persistence 持久层）============
 def 好友申请列表(原, params):
-    """get_friend_requests —— 持久层查请求表。
-
-    # TODO 翻译缺口：依赖 persistence(查请求) 脚手架。persistence 翻 Python 后经原语查。
-    """
-    return _错(1500, "未实现：好友申请列表（依赖 persistence 持久层）")
+    """get_friend_requests —— 持久层查请求表。"""
+    条数 = params.get("count") or 50
+    try:
+        r = 原.调("查请求", {"kind": "friend", "状态": "pending", "条数": 条数})
+    except Exception as e:                                       # noqa: BLE001
+        return _错(1500, "查好友申请失败：%s" % e)
+    return _好(r or [])
 
 
 def 加群请求列表(原, params):
-    """get_group_requests —— 持久层查请求表。
-
-    # TODO 翻译缺口：依赖 persistence(查请求) 脚手架。
-    """
-    return _错(1500, "未实现：加群请求列表（依赖 persistence 持久层）")
+    """get_group_requests —— 持久层查请求表。"""
+    条数 = params.get("count") or 50
+    try:
+        r = 原.调("查请求", {"kind": "group", "状态": "pending", "条数": 条数})
+    except Exception as e:                                       # noqa: BLE001
+        return _错(1500, "查加群申请失败：%s" % e)
+    return _好(r or [])
 
 
 动作表 = {

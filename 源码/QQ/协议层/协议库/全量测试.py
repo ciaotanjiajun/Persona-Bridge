@@ -29,7 +29,7 @@ def 调(动作, 参数, 等=6):
         s = socket.create_connection(服务, timeout=12)
         s.sendall((json.dumps({'action':动作,'params':参数}, ensure_ascii=False)+'\n').encode())
         time.sleep(等); s.settimeout(3)
-        r = s.recv(65536).decode()
+        r = s.recv(1048576).decode()
         j = json.loads(r)
         st = j.get('status')
         return ('OK' if st=='ok' else ('FAIL:'+(j.get('message') or '')[:60])) if isinstance(j,dict) else r[:60]

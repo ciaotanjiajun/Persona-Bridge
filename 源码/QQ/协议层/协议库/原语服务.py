@@ -183,6 +183,17 @@ def 执行(名, 参):
         return None
     if 名 == "查消息":
         return 持.查消息(参.get("mid") or 0) if 持 else None
+    if 名 == "存请求":
+        if 持:
+            持.存请求(参.get("flag"), 参.get("kind"), 参.get("sub_type"),
+                       参.get("user_id"), 参.get("group_id"), 参.get("comment"), 参.get("时间"))
+        return None
+    if 名 == "查请求":
+        return 持.查请求(参.get("kind"), 参.get("状态"), 参.get("条数")) if 持 else []
+    if 名 == "清请求":
+        if 持:
+            持.清请求(参.get("flag"), 参.get("状态"))
+        return None
     if 名 == "查索引":
         return 持.查索引(参.get("mid") or 0) if 持 else None
     if 名 == "最新序号":
