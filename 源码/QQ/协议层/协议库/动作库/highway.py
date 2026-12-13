@@ -351,15 +351,90 @@ def 图片申请上传(原, params):
 
 
 def 私聊文件直链(原, params):
-    """get_private_file_url / oidb_get_private_file_url —— 私聊文件直链。"""
-    # TODO 翻译缺口：私聊文件直链（media.rs 274-344）
-    return _错(1500, "未实现：私聊文件直链")
+    """get_private_file_url / oidb_get_private_file_url —— 0xe37_1200 私聊文件直链。"""
+    文件id = (params.get("file_id") or params.get("file") or "").strip()
+    哈希 = (params.get("file_hash") or params.get("hash") or "").strip()
+    if not 文件id:
+        return _错(1400, "缺 file_id（私聊文件消息里的 fileUuid）")
+    自号 = int(原.调("取自己账号") or 0)
+    自己 = 原.调("取uid", {"uin": 自号}) or ""
+    if not 自己:
+        return _错(1404, "还不知道自己的 uid")
+    内 = (造.字节段(10, 文本=自己) + 造.字节段(20, 文本=文件id) + 造.变长(30, 2))
+    if 哈希:
+        内 += 造.字节段(60, 文本=哈希)
+    内 += 造.变长(601, 0)
+    体 = (造.变长(1, 1200) + 造.变长(2, 1) + 造.字节段(14, 数据=内)
+          + 造.变长(101, 3) + 造.变长(102, 103) + 造.变长(200, 1)
+          + 造.字节段(99999, 数据=bytes([0, 0, 0, 0])))
+    _包 = 造.构造Oidb(3639, 1200, 体, 0)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "私聊直链被拒（业务码=%s）" % r.get("业务码"))
+    根 = 造.解包(r.get("正文_hex", ""))
+    服务端, 端口, 路径 = "", 0, ""
+    for f in 根.全部字段():
+        if f.get("字段号") != 14 or f.get("类型") not in ("bytes", "msg"):
+            continue
+        里 = 造.解包(f.get("值") or "")
+        for g in (里.全部字段() if 里 else []):
+            if g.get("字段号") != 30:
+                continue
+            结果 = 造.解包(g.get("值") or "")
+            if 结果:
+                服务端 = 结果.取string(20) or ""
+                端口 = 结果.取varint(40) or 0
+                路径 = 结果.取string(50) or ""
+    if not 服务端 or not 端口 or not 路径:
+        return _错(1500, "回包缺 server/port/url")
+    return _好({"url": "http://%s:%s%s&isthumb=0" % (服务端, 端口, 路径)})
 
 
 def 图片OCR(原, params):
-    """oidb_image_ocr —— 图片 OCR。"""
-    # TODO 翻译缺口：图片 OCR（media.rs 344-441）
-    return _错(1500, "未实现：图片OCR")
+    """oidb_image_ocr —— 0xe07_0（服务端自己拉图识别）。"""
+    址 = (params.get("url") or params.get("image_url") or params.get("file") or "").strip()
+    if not 址.startswith("http"):
+        return _错(1400, "缺 url（要服务端能下载的图片直链 http(s)://）")
+    内 = (造.字节段(1, 文本=址) + 造.字节段(10, 数据=b"") + 造.字节段(11, 数据=b"")
+          + 造.字节段(12, 数据=b"") + 造.字节段(13, 数据=b"") + 造.字节段(14, 数据=b"") + 造.变长(15, 0))
+    体 = 造.变长(1, 1) + 造.变长(2, 0) + 造.变长(3, 1) + 造.字节段(10, 数据=内)
+    _包 = 造.构造Oidb(3591, 0, 体, 0)
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 20.0, "裸": True})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "OCR 被拒：%s" % r.get("文案"))
+    根 = 造.解包(r.get("正文_hex", ""))
+    业务码, 说明, 正文2 = 0, "", b""
+    for f in 根.全部字段():
+        if f.get("字段号") == 1 and f.get("类型") in ("varint",):
+            业务码 = int(f.get("值") or 0)
+        elif f.get("字段号") == 2:
+            说明 = str(f.get("值") or "")
+        elif f.get("字段号") == 10 and f.get("类型") in ("bytes", "msg"):
+            正文2 = bytes.fromhex(f.get("值") or "") if f.get("类型") == "bytes" else b""
+    if 业务码:
+        return _错(业务码, "OCR 被拒：%s" % 说明)
+    结果 = 造.解包(正文2.hex() if 正文2 else "")
+    条们, 语言 = [], ""
+    for f in (结果.全部字段() if 结果 else []):
+        if f.get("字段号") == 2:
+            语言 = str(f.get("值") or "")
+        if f.get("字段号") == 1 and f.get("类型") in ("bytes", "msg"):
+            条 = 造.解包(f.get("值") or "")
+            if not 条:
+                continue
+            文本 = 条.取string(1) or ""
+            置信 = 条.取varint(2) or 0
+            点们 = []
+            for g in 条.全部字段():
+                if g.get("字段号") == 3 and g.get("类型") in ("bytes", "msg"):
+                    多 = 造.解包(g.get("值") or "")
+                    for h in (多.全部字段() if 多 else []):
+                        if h.get("字段号") == 1 and h.get("类型") in ("bytes", "msg"):
+                            点 = 造.解包(h.get("值") or "")
+                            if 点:
+                                点们.append({"x": 点.取varint(1) or 0, "y": 点.取varint(2) or 0})
+            条们.append({"text": 文本, "confidence": 置信, "coordinates": 点们})
+    return _好({"条目": 条们, "语言": 语言})
 
 
 def 上传私聊文件(原, params):
