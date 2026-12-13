@@ -11,6 +11,7 @@ Rust 原语服务.rs 废弃。
 
 import json
 import urllib.request
+import urllib.parse
 
 import 造
 from 解树 import 树
@@ -83,26 +84,44 @@ def _拼cookie(罐):
     return "; ".join("%s=%s" % (k, v) for k, v in 罐.items())
 
 
+class _不跟重定向(urllib.request.HTTPRedirectHandler):
+    """不自动跟重定向（/jump 逐跳收集 cookie 用）。"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def 换cookie罐(域名):
-    """ptlogin2 换 cookie 罐 → {罐, 串, 调试}。照抄 web_cred.rs 换cookie罐。"""
+    """换 cookie 罐：客户端密钥(0x102A_1) clientKey → ssl.ptlogin2.qq.com/jump → Set-Cookie 三件套(uin/skey/p_skey)。照 NRM web.ts getCookies。"""
     罐 = {}
     调试 = {}
     号 = _端.取自己账号() if _端 else ""
     密钥 = 客户端密钥()
     if 密钥:
         密钥串, 键号 = 密钥
-        url = "https://ptlogin2.%s/ptqrlogin?ptqrtoken=&u1=https%%3A%%2F%%2F%s&" % (域名, 域名)
+        url = ("https://ssl.ptlogin2.qq.com/jump?ptlang=1033&clientuin=%s&clientkey=%s"
+               "&u1=https%%3AFF%sF%sFinfocenter&keyindex=%s"
+               % (号, 密钥串, 域名, 号, 键号))
         try:
-            req = urllib.request.Request(url, headers={"Cookie": "p_uin=%s" % 号})
-            resp = urllib.request.urlopen(req, timeout=10)
-            for k, v in resp.headers.items():
-                if k.lower() == "set-cookie":
-                    for 项 in v.split(","):
-                        if "=" in 项:
-                            kk, _, vv = 项.split(";")[0].partition("=")
-                            罐[kk.strip()] = vv.strip()
-        except Exception as e:                                    # noqa: BLE001
-            调试["ptlogin"] = str(e)
+            # 不跟重定向，逐跳收集 Set-Cookie（NRM collectCookies 同款：/jump 的 skey/p_skey 常在中间跳 set，
+            # 跟到最后一跳会丢中间 cookie，且最终跳 qzone 可能 403）。手动跳最多 5 跳。
+            cur = url
+            for _hop in range(5):
+                req = urllib.request.Request(cur, headers={"Cookie": "p_uin=o%s" % 号, "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "Referer": "https://qzone.qq.com/"})
+                _op = urllib.request.build_opener(_不跟重定向())
+                resp = _op.open(req, timeout=10)
+                for k, v in resp.headers.items():
+                    if k.lower() == "set-cookie":
+                        for 项 in v.split(","):
+                            if "=" in 项:
+                                kk, _, vv = 项.split(";")[0].partition("=")
+                                罐[kk.strip()] = vv.strip()
+                loc = resp.headers.get("Location") or resp.headers.get("location")
+                if not loc:
+                    break
+                cur = urllib.parse.urljoin(cur, loc)
+            调试["jump"] = "ok"
+        except Exception as e:                                        # noqa: BLE001
+            调试["jump"] = str(e)
     # 0x102a_0 域密钥的 p_skey 才是「空间认」的凭证（ptlogin2 给的 p_skey 空间不认，判 -4001 请先登录空间）。
     # 优先用它覆盖 —— 12-10 起「发说说失败」根因就是这里用了 ptlogin2 的错 p_skey。
     try:
