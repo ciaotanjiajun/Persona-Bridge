@@ -182,6 +182,7 @@ class 协议端:
             登录态 = self.钩.登录态() if self.钩 else {}
             在线 = bool(登录态.get("loggedIn"))
             事件 = {"post_type": "meta_event", "meta_event_type": "heartbeat",
+                    "self_id": self.账号,
                     "status": {"online": 在线, "good": True},
                     "interval": 30000, "载荷": self.钩.健康() if self.钩 else False}
             self.投递(事件)
