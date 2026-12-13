@@ -275,6 +275,31 @@ class 浏览器:
         """page.keyboard.press('Enter')。"""
         self.按键("Enter", "Enter", 13)
 
+    def 打字逐字(self, 文本, 延时=0.08):
+        """page.keyboard.type：逐字敲（发 char 事件）—— 触发 @ 成员面板等靠键盘事件的地方用。"""
+        import time as _t
+        for ch in str(文本):
+            self.命令("Input.dispatchKeyEvent", {"type": "char", "text": ch, "unmodifiedText": ch})
+            if 延时:
+                _t.sleep(float(延时))
+
+    def 组合键(self, 修饰键们, key, code=None, vk=0):
+        """组合键（如 Shift+Enter / Ctrl+A）。修饰键们 例：['Shift'] 或 ['Control']。"""
+        mod = 0
+        for m in 修饰键们:
+            mod |= {"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}.get(m, 0)
+        for m in 修饰键们:
+            self.命令("Input.dispatchKeyEvent", {"type": "keyDown", "key": m,
+                 "code": m + "Left", "windowsVirtualKeyCode": 16 if m == "Shift" else (17 if m == "Control" else 0),
+                 "modifiers": mod})
+        self.命令("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": code or key,
+                                            "windowsVirtualKeyCode": int(vk), "modifiers": mod})
+        self.命令("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code or key,
+                                            "windowsVirtualKeyCode": int(vk), "modifiers": mod})
+        for m in 修饰键们:
+            self.命令("Input.dispatchKeyEvent", {"type": "keyUp", "key": m,
+                 "code": m + "Left", "windowsVirtualKeyCode": 16 if m == "Shift" else (17 if m == "Control" else 0)})
+
     def 按键(self, key, code=None, vk=0):
         """page.keyboard.press(key)：按一下某个键（ArrowDown/Escape/Enter…）。"""
         for t in ("keyDown", "keyUp"):

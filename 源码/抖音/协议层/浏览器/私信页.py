@@ -300,149 +300,277 @@ def 打开会话(页器, 目标):
             "说明": ("" if 对上了 else "点了「%s」，右栏却是「%s」" % (人.get("昵称"), 标题 or "空"))}
 
 
-def _数我发的(表, 文字):
-    return len([m for m in 表 if m.get("谁") == "me" and m.get("文字")
-                and _紧(m["文字"]).endswith(_紧(文字))])
+def 净字(s):
+    import re
+    return re.sub(r"\s+", "", str(s or ""))
 
 
-def 发(页器, 目标, 文字):
-    """点开会话 → 点输入框 → insertText → 回车 → 回读确认（我发的 +1）。返回结果 dict。"""
-    开 = 打开会话(页器, 目标)
+def _净空(s):
+    import re
+    return re.sub(r"\\s+", "", str(s or ""))
+
+
+def 找at面板(页器):
+    """把输入框 @ 出来的成员面板抄下来。回 None = 面板没弹（私信不弹，群里才弹）。"""
+    try:
+        return 页器.求值(r"""
+        (() => {
+          const 净 = (s) => String(s||'').replace(/\s+/g,'').trim();
+          const 框 = Array.prototype.slice.call(document.querySelectorAll('[class*="mentionContainer" i], [class*="Mention"]'))
+            .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 120 && r.height > 40; }).pop();
+          if (!框) return null;
+          const r = 框.getBoundingClientRect();
+          const 行们 = Array.prototype.slice.call(框.querySelectorAll('div,span,li'))
+            .filter((e) => e.children.length === 0 && 净(e.innerText) && 净(e.innerText) !== '群主')
+            .map((e) => { const q = e.getBoundingClientRect();
+              return { 名: 净(e.innerText).slice(0,24), x: Math.round(q.x+q.width/2), y: Math.round(q.y+q.height/2) }; });
+          return { 位: [Math.round(r.x), Math.round(r.y)], 宽: Math.round(r.width), 高: Math.round(r.height), 行们 };
+        })()
+        """)
+    except Exception:                                             # noqa: BLE001
+        return None
+
+
+def 框里at数(页器):
+    try:
+        return int(页器.求值("(() => { const e = document.querySelector('[data-发用框=\"1\"]'); return e ? e.querySelectorAll('[data-apm-action=\"输入框@\"]').length : 0; })()") or 0)
+    except Exception:                                             # noqa: BLE001
+        return 0
+
+
+def _滚到眼前(页器, 名):
+    页器.求值(r"""
+    ((nm) => {
+      const 净2 = (s) => String(s||'').replace(/\s+/g,'').trim();
+      const 框 = Array.prototype.slice.call(document.querySelectorAll('[class*="mentionContainer" i], [class*="Mention"]'))
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 120 && r.height > 40; }).pop();
+      if (!框) return;
+      const 叶 = Array.prototype.slice.call(框.querySelectorAll('div,span,li'))
+        .filter((e) => e.children.length === 0 && 净2(e.innerText) === 净2(nm))[0];
+      if (叶 && 叶.scrollIntoView) 叶.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    })( DESCRIBE )
+    """.replace("DESCRIBE", __import__("json").dumps(str(名))))
+    页器.等(0.4)
+
+
+def 插入at(页器, 名):
+    """在输入框里 @ 一个人：敲 @ → 逐字筛 → 行滚进面板 → 点中；以「框里多出 at 段」为准。"""
+    前 = 框里at数(页器)
+    净 = _净空
+
+    def 找():
+        列表 = 找at面板(页器)
+        if not 列表 or not 列表.get("行们"):
+            return None
+        中 = next((x for x in 列表["行们"] if x.get("名") == 名), None)
+        return {"列表": 列表, "中": 中}
+
+    def 摆好():
+        页器.打字逐字("@", 延时=0.12)
+        页器.等(1.1)
+        现 = None
+        for _ in range(10):
+            现 = 找()
+            if 现:
+                break
+            页器.等(0.4)
+        if not 现:
+            return None
+        for ch in str(名):
+            if 现 and 现.get("中"):
+                break
+            页器.打字逐字(ch, 延时=0.11)
+            页器.等(0.7)
+            现 = 找()
+        return 现
+
+    现 = 摆好()
+    if not 现:
+        return {"ok": False, "说明": "敲了 @ 没弹成员面板（私信不支持 @，只有群里弹）"}
+
+    for _试 in range(3):
+        if not 现:
+            现 = 摆好()
+        if not 现:
+            break
+        _滚到眼前(页器, 名)
+        现 = 找()
+        if 现 and 现.get("中"):
+            页器.点(现["中"]["x"], 现["中"]["y"])
+            页器.等(0.9)
+        if 框里at数(页器) > 前:
+            return _收工(页器, 名, 前, True)
+        # 坐标点空 → DOM 上真派发三次事件
+        页器.求值(r"""
+        ((nm) => {
+          const 净2 = (s) => String(s||'').replace(/\s+/g,'').trim();
+          const 框 = Array.prototype.slice.call(document.querySelectorAll('[class*="mentionContainer" i], [class*="Mention"]'))
+            .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 120 && r.height > 40; }).pop();
+          if (!框) return;
+          const 叶 = Array.prototype.slice.call(框.querySelectorAll('div,span,li'))
+            .filter((e) => e.children.length === 0 && 净2(e.innerText) === 净2(nm))[0];
+          if (!叶) return;
+          for (const 点 of [叶, 叶.parentElement, 叶.parentElement && 叶.parentElement.parentElement]) {
+            if (!点) continue;
+            for (const 型 of ['mousedown','mouseup','click'])
+              点.dispatchEvent(new MouseEvent(型, { bubbles: true, cancelable: true, view: window }));
+          }
+        })( DESCRIBE )
+        """.replace("DESCRIBE", __import__("json").dumps(str(名))))
+        页器.等(0.9)
+        if 框里at数(页器) > 前:
+            return _收工(页器, 名, 前, True)
+        现 = None
+
+    没找到 = (not 现) and (not 找())
+    清空框(页器)
+    return {"ok": False, "at段": 框里at数(页器),
+            "说明": ("成员面板里找不到叫「%s」的人（可能不在这一页名单里）" % 名) if 没找到
+                    else ("点了「%s」但框里没出现 at 段" % 名)}
+
+
+def _收工(页器, 名, 前, 成):
+    文 = 页器.求值("(() => { const e = document.querySelector('[data-发用框=\"1\"]'); return e ? String(e.innerText||'').replace(/\\u200b/g,'') : ''; })()") or ""
+    数 = 框里at数(页器)
+    好 = 成 and 数 > 前 and 净字(文).find(净字("@" + str(名))) >= 0
+    return {"ok": 好, "at段": 数, "框里": 文,
+            "说明": "" if 好 else ("at 段有了但框里名字对不上（框里是「%s」）" % 文)}
+
+
+def 光标到末尾(页器):
+    try:
+        页器.按键("End", "End", 35)
+    except Exception:                                             # noqa: BLE001
+        pass
+    页器.等(0.2)
+    页器.求值(r"""
+    (() => { const e = document.querySelector('[data-发用框="1"]'); if (!e) return; try { e.focus(); } catch(x){}
+      const r = document.createRange(); r.selectNodeContents(e); r.collapse(false);
+      const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); })()
+    """)
+    页器.等(0.2)
+    return 页器.求值("(() => { const e = document.querySelector('[data-发用框=\"1\"]'); return e ? String(e.innerText||'').replace(/\\u200b/g,'') : ''; })()") or ""
+
+
+def 清空框(页器):
+    页器.组合键(["Control"], "KeyA", "KeyA", 65)
+    页器.按键("Backspace", "Backspace", 8)
+    页器.等(0.3)
+
+
+_JS找输入框 = r"""
+(() => {
+  const 框们 = Array.prototype.slice.call(document.querySelectorAll('[contenteditable="true"], textarea'))
+    .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 80 && r.height > 10; });
+  if (!框们.length) return null;
+  框们.forEach((e) => e.removeAttribute('data-发用框'));
+  const 选 = 框们.sort((a,b) => { const ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
+    return (rb.bottom-ra.bottom) || (rb.width-ra.width); })[0];
+  选.setAttribute('data-发用框','1');
+  const r = 选.getBoundingClientRect();
+  return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
+})()
+"""
+_JS框内文 = r"""(() => { const e = document.querySelector('[data-发用框="1"]') || document.querySelector('[contenteditable="true"], textarea'); return e ? String(e.innerText||e.value||'') : ''; })()"""
+_JS箱剩 = r"""(() => { const e = document.querySelector('[data-发用框="1"]') || document.querySelector('[contenteditable="true"], textarea'); return (e ? String(e.innerText||e.value||'') : '').replace(/[\u200b\s]/g,'').length; })()"""
+
+
+def 发(页器, 到, 文字, 提到=(), 只试=False):
+    """点开会话→(可选@)→打字→回车→回读确认。支持 @提及/只试(群聊)。"""
+    开 = 打开会话(页器, 到)
     if 开["状态"] != "开了":
-        return {"ok": False, "模式": "发", "发出": False, "状态": 开["状态"],
-                "说明": 开.get("说明"),
+        return {"ok": False, "模式": "发", "发出": False, "状态": 开["状态"], "说明": 开.get("说明"),
                 "候选": ["%s｜%s" % (c.get("昵称"), c.get("sec_uid") or "无 id") for c in (开.get("表") or [])[:12]]}
     前 = 读消息(页器)
+    标题 = 右栏标题(页器)
+    if _基名(标题) != _基名(开["人"].get("昵称")):
+        return {"ok": False, "模式": "发", "发出": False,
+                "说明": "打字前核对失败：右栏是「%s」，不是「%s」，已中止" % (标题 or "空", 开["人"].get("昵称"))}
     位 = 页器.求值(_JS找输入框)
     if not 位:
         return {"ok": False, "模式": "发", "发出": False, "说明": "找不到输入框（页面可能改版了）"}
     页器.点(位["x"], 位["y"])
     页器.等(0.4)
-    # 纯文字发送（多行/@ 提及是增强，这里先按单段正文发）
-    正文 = str(文字 or "")
-    页器.打字(正文)
+    提到 = list(提到 or ())
+    提到结果, 提到们成 = [], []
+    for 名 in 提到:
+        一 = 插入at(页器, 名)
+        提到结果.append({"名": 名, **一})
+        if not 一.get("ok"):
+            break
+        提到们成.append(名)
+        页器.等(0.3)
+    提到后框里 = ""
+    if 提到们成:
+        提到后框里 = 光标到末尾(页器)
+    正文前缀 = ""
+    if 提到 and len(提到们成) != len(提到):
+        清空框(页器)
+        页器.点(位["x"], 位["y"])
+        页器.等(0.5)
+        提到们成 = []
+        正文前缀 = "".join("@" + str(n) + " " for n in 提到)
+    提到失败 = [n for n in 提到 if n not in 提到们成] if (提到 and len(提到们成) != len(提到)) else []
+    正文 = 正文前缀 + str(文字)
+    段们 = 正文.split("\n")
+    for i, 段 in enumerate(段们):
+        if i:
+            页器.组合键(["Shift"], "Enter", "Enter", 13)
+            页器.等(0.15)
+        if 段:
+            页器.打字(段)
     页器.等(0.8)
     进了 = str(页器.求值(_JS框内文) or "")
     if not 进了.strip():
         return {"ok": False, "模式": "发", "发出": False, "说明": "正文没进输入框（可能被风控拦了）"}
-    页器.回车()
-    # 回读：最多等 8 秒，每秒数一次，数到 +1 收工
-    前数 = _数我发的(前, 正文)
-    截止 = time.time() + 8
-    while time.time() < 截止:
-        页器.等(1)
-        后 = _数我发的(读消息(页器), 正文)
-        if 后 > 前数:
-            return {"ok": True, "模式": "发", "发出": True, "到": 开["人"].get("昵称"),
-                    "sec_uid": 开["人"].get("sec_uid"), "靠": 开.get("靠"),
-                    "说明": "已发出（回读 +1）"}
-    return {"ok": False, "模式": "发", "发出": False, "到": 开["人"].get("昵称"),
-            "说明": "没回读到（可能发出去了但渲染慢，或没发出去）—— 别急着重发，先用 --读 核一下"}
-
-
-# ---------------------------------------------------------------- 主入口
-
-def _注cookie(页器, cookie文件):
-    import time as _t
-    if not cookie文件 or not os.path.isfile(cookie文件):
-        return
-    try:
-        with open(cookie文件, encoding="utf-8") as f:
-            原 = json.load(f) or {}
-    except Exception:                                             # noqa: BLE001
-        return
-    要 = {k: v for k, v in 原.items() if v}
-    if not 要:
-        return
-    页器.导航("https://www.douyin.com/", 到超时=60)
-    到点 = int(_t.time()) + 30 * 86400
-    罐 = []
-    for 名, 值 in 要.items():
-        for 域 in (".douyin.com", "www.douyin.com"):
-            罐.append({"name": 名, "value": str(值), "domain": 域, "path": "/",
-                       "secure": True, "httpOnly": True, "sameSite": "Lax", "expires": 到点})
-    try:
-        页器.设cookie(罐)
-    except Exception:                                             # noqa: BLE001
-        pass
-
-
-def 分享作品(资料, 作品id, 目标, cookie文件="", 有头=False):
-    """把一条作品当卡片发给某个私信会话（走抖音电脑版分享面板）。"""
-    try:
-        页器 = cdp.浏览器(资料目录=资料, headless=not 有头, UA=UA, 高=2400)
-    except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "说明": "浏览器没起来：" + str(e)[:200]}
-    try:
-        _注cookie(页器, cookie文件)
-        页器.导航("https://www.douyin.com/?modal_id=" + str(作品id), 到超时=60)
-        页器.等(8)
-        钮 = 页器.求值(r"""
-        (() => {
-          const 见 = [...document.querySelectorAll('[data-e2e="video-player-share"]')]
-            .find((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; });
-          if (!见) return null;
-          const r = 见.getBoundingClientRect();
-          return { x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) };
-        })()
-        """)
-        if not 钮:
-            return {"ok": False, "说明": "这条作品上没有「分享」按钮（图文/直播/广告位？）"}
-        页器.移(钮["x"], 钮["y"], 步=6)
-        页器.等(0.3)
-        页器.点(钮["x"], 钮["y"])
-        页器.等(4)
-        _JS行 = r"""
-        ((昵称) => {
-          const 出 = [];
-          for (const e of document.querySelectorAll('div')) {
-            const t = String(e.innerText||'').replace(/\s+/g,' ').trim();
-            if (!t.includes('分享') || t.length > 40) continue;
-            if (昵称 && !t.includes(昵称)) continue;
-            const 分享钮 = [...e.querySelectorAll('*')].find((x)=>String(x.innerText||'').trim()==='分享');
-            if (!分享钮) continue;
-            const r = 分享钮.getBoundingClientRect();
-            if (r.width < 4 || r.height < 4) continue;
-            出.push({ 行文: t, x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2) });
-          }
-          const 见 = [];
-          for (const x of 出) if (!见.some((y)=>Math.abs(y.x-x.x)<4 && Math.abs(y.y-x.y)<4)) 见.push(x);
-          return 见;
-        })( DESCRIBE )
-        """
-        行们 = 页器.求值(_JS行.replace("DESCRIBE", json.dumps(str(目标)))) or []
-        if not 行们:
-            面板 = 页器.求值("String(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200)") or ""
-            return {"ok": False, "面板": 面板,
-                    "说明": "分享面板里没有「%s」这一行（面板只列最近的私信会话；先跟他聊过一句才会出现）" % 目标}
-        目标行 = 行们[0]
-        页器.移(目标行["x"], 目标行["y"], 步=5)
-        页器.等(0.25)
-        页器.点(目标行["x"], 目标行["y"])
-        页器.等(3.5)
-        提示 = 页器.求值(r"""
-        (() => {
-          const 文 = String(document.body.innerText||'');
-          const 命中 = ['已发送','发送成功','分享成功','已分享','操作频繁','失败'].filter((k)=>文.includes(k));
-          return { 命中, 片段: 文.replace(/\s+/g,' ').slice(0,240) };
-        })()
-        """) or {}
+    if 只试:
+        at数 = 框里at数(页器)
+        箱 = 页器.求值(r"""(() => { const e = document.querySelector('[data-发用框="1"]'); if (!e) return {文:'',html:'',at段们:[]};
+          return { 文: String(e.innerText||'').replace(/\u200b/g,''), html: String(e.innerHTML||'').slice(0,600),
+            at段们: [...e.querySelectorAll('[data-apm-action="输入框@"]')].map((x)=>String(x.innerText||'').trim()) }; })()""") or {}
+        清空框(页器)
+        return {"ok": (at数 >= len(提到们成)) if 提到 else True, "模式": "发", "发出": False, "只试": True,
+                "到": 开["人"].get("昵称"), "sec_uid": 开["人"].get("sec_uid"), "at段": at数,
+                "框里": 箱.get("文"), "提到后框里": 提到后框里, "框html": 箱.get("html"), "at段们": 箱.get("at段们"),
+                "提到": ({"成了": 提到们成, "退回纯文字": bool(正文前缀), "明细": 提到结果} if 提到 else None),
+                "说明": "只试：摆好了没按回车（框里已清空）"}
+    if 提到们成:
+        框文 = 页器.求值("(() => { const e = document.querySelector('[data-发用框=\"1\"]'); return e ? String(e.innerText||'').replace(/\\u200b/g,'') : ''; })()") or ""
+        该开头 = "".join("@" + str(n) for n in 提到们成)
+        if not 净字(框文).startswith(净字(该开头)):
+            清空框(页器)
+            return {"ok": False, "模式": "发", "发出": False, "框里": 框文,
+                    "说明": "@ 没在开头（该是「%s…」，实际「%s」）—— 这条没发" % (该开头, 框文)}
+    if 找at面板(页器):
         try:
             页器.按键("Escape", "Escape", 27)
         except Exception:                                         # noqa: BLE001
             pass
-        页器.等(0.6)
-        命中 = 提示.get("命中") or []
-        return {"ok": True, "发到": 目标行.get("行文"), "面板提示": 提示,
-                "说明": "点了「%s」那一行的分享（面板回：%s）"
-                        % (目标, ("/".join(命中) if 命中 else "没有明确提示，要靠私信里核对"))}
-    except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "说明": str(e)[:200]}
-    finally:
-        页器.关()
+        页器.等(0.4)
+    页器.回车()
+
+    def 算(表):
+        return len([m for m in 表 if m.get("谁") == "me" and m.get("文字") and _紧(m["文字"]).endswith(_紧(文字))])
+    前数 = 算(前)
+    后数 = 算(读消息(页器))
+    for _ in range(8):
+        if 后数 > 前数:
+            break
+        页器.等(1)
+        后数 = 算(读消息(页器))
+    箱里还剩 = int(页器.求值(_JS箱剩) or 0)
+    回了 = 后数 > 前数
+    成了 = 回了 and 箱里还剩 == 0
+    return {"ok": 成了, "模式": "发", "发出": 成了, "到": 开["人"].get("昵称"), "sec_uid": 开["人"].get("sec_uid"),
+            "靠": 开.get("靠"), "长度": len(str(文字)), "回读": 回了, "我发的之前": 前数, "我发的之后": 后数,
+            "提到": ({"成了": 提到们成, "没成": 提到失败, "明细": 提到结果, "退回纯文字": bool(正文前缀)} if 提到 else None),
+            "输入框剩余": 箱里还剩,
+            "说明": ("回读到了这条（我发的条数+1，输入框也空了）" if 成了
+                     else ("回读没在「我发的」里找到——可能没发出去" if not 回了 else "正文发出去了但框没清空"))
+                    + ("（@没全成，退回纯文字了）" if 正文前缀 else "")}
 
 
-def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=25):
+def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=25, 提到=(), 只试=False):
     """跑一次浏览器交互，返回 dict（同 浏览器桥.mjs 的输出）。"""
     if not 模式:
         return {"ok": False, "说明": "缺模式：列/读/发 三选一"}
@@ -482,7 +610,7 @@ def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=2
                     "条数": len(消息们), "我发的": len([m for m in 消息们 if m.get("谁") == "me"]),
                     "消息们": 消息们}
         if 模式 == "发":
-            答 = 发(页器, 到, 文字)
+            答 = 发(页器, 到, 文字, 提到=提到, 只试=只试)
             答["浏览器"] = 页器.浏览器路径
             return 答
         return {"ok": False, "说明": "未知模式：" + 模式}
