@@ -55,13 +55,14 @@ mjs层 = os.path.join(os.path.dirname(本层), "浏览器")            # …/连
 协议层 = os.path.dirname(本层)                                  # …/连接/抖音/协议层
 平台根 = os.path.dirname(协议层)                                # …/连接/抖音
 连接根 = os.path.dirname(os.path.dirname(平台根))                                # …/连接
-for _p in (本层, os.path.join(连接根, "源码", "OneBot")):
+for _p in (本层, mjs层, os.path.join(连接根, "源码", "OneBot")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import 层路径          # noqa: E402
 import 登录            # noqa: E402
 import 私信            # noqa: E402
+import 登录页          # noqa: E402  纯 Python CDP 版的扫码登录（浏览器/登录页.py），不碰 node
 
 脚本 = os.path.join(mjs层, "扫码登录.mjs")
 # 这些格子是「协议端真要用到的」：sessionid 是登录凭证，ttwid/odin_tt 是设备指纹，
@@ -167,31 +168,15 @@ def 扫(资料, 等秒=300, 截图="", 只读=False, 超时加=120):
     """跑一次浏览器那一段，把它的 JSON 原样拿回来（不含任何落盘动作）。
 
     返回 (答, 原始输出, stderr)。答 是 {} 表示对面一句话都没说 —— 调用方据此说清原因。
+    纯 Python CDP 版（浏览器/登录页.py），不依赖 node/puppeteer。
     """
-    node = 找node()
-    if not node:
-        raise RuntimeError("没找到 node（抖音登录要靠 puppeteer 读浏览器 cookie）")
-    puppeteer = 找puppeteer()
-    if not puppeteer:
-        raise RuntimeError("没找到 puppeteer（设 DOUYIN_PUPPETEER 指到它的目录）")
     if not 只读 and not 找显示():
         raise RuntimeError("没有显示（DISPLAY / WAYLAND_DISPLAY 空、X11 socket 也没有）—— "
                            "扫码这一步要在能看见的窗口里做")
     os.makedirs(资料, exist_ok=True)
-    命令 = [node, 脚本, "--profile", 资料, "--等", "0" if 只读 else str(max(0, int(等秒)))]
-    if 只读:
-        命令.append("--只读")
-    if 截图:
-        命令 += ["--截图", 截图]
-    环境 = dict(os.environ, DOUYIN_PUPPETEER=puppeteer)
-    结果 = subprocess.run(命令, capture_output=True,
-                        timeout=max(60, int(等秒) + int(超时加)), env=环境)
-    原 = 结果.stdout.decode("utf-8", "replace")
-    try:
-        答 = json.loads(原[原.find("{"):]) if "{" in 原 else {}
-    except Exception:                                        # noqa: BLE001
-        答 = {}
-    return 答, 原, 结果.stderr.decode("utf-8", "replace")
+    答 = 登录页.扫码(资料, 等秒=(0 if 只读 else max(0, int(等秒))), 截图=截图, 只读=只读)
+    原 = json.dumps(答, ensure_ascii=False)
+    return 答, 原, ""
 
 
 def 拼cookie(格子):
