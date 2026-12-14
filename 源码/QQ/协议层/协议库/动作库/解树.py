@@ -309,6 +309,35 @@ def 解ptt(体):
     return out
 
 
+def 解私聊文件(体):
+    """NotOnlineFile（RichText.notOnlineFile #3 主槽 / FileExtra.file #1 备用槽）→ 文件段。
+
+    字段号（NRM proto-defs/message.ts NotOnlineFile，收发同构）：
+      1 fileType · 3 fileUuid · 4 fileMd5 · 5 fileName · 6 fileSize · 9 subcmd
+      12 downloadFlag · 50 dangerEvel · 55 expireTime · 57 fileHash。
+    文件名/大小/md5/fileUuid/hash 键跟 群文件(elem13) 一致，片段转文本 渲染成 [CQ:file,...]。
+
+    下载回执不是新文件消息，跳过（照 NRM isOfflineFileReceiptMetadata）：
+      downloadFlag==2（对方已下载）或 (fileType==1 且 subcmd==2)。
+    """
+    if 体 is None:
+        return None
+    # 回执过滤（NRM isOfflineFileReceiptMetadata）
+    if _无符(体, 12) == 2:
+        return None
+    if _无符(体, 1) == 1 and _无符(体, 9) == 2:
+        return None
+    文件名 = _串(体, 5) or ""
+    uuid = _串(体, 3) or ""
+    md5b = _字节(体, 4)
+    md5 = binascii.hexlify(md5b).decode() if md5b else ""
+    if not 文件名 and not uuid and not md5:
+        return None
+    return {"类型": "文件", "文件名": 文件名 or "file",
+            "大小": _无符(体, 6) or 0, "md5": md5,
+            "fileUuid": uuid, "hash": _串(体, 57) or ""}
+
+
 def 成树(数据):
     """字节 / hex 串 / 树 / {"字段们"} → 树（跟 Rust 解一个元素(&[u8]) 同款入口）。"""
     if isinstance(数据, 树):
@@ -554,6 +583,16 @@ def 解消息包(消息树):
                 x = 解ptt(ptt体)
                 if x:
                     片段.append(x)
+        # 私聊文件（照 NRM rich-body-decoder.decodeRichBody）：
+        #   主槽 RichText.notOnlineFile(#3)，备用槽 body.msgContent(#2)=FileExtra{file:NotOnlineFile}。
+        #   回执（downloadFlag=2 等）在 解私聊文件 里滤掉，不当新文件消息。
+        文件段 = 解私聊文件(_子(内, 3)) if 内 is not None else None
+        if 文件段 is None:
+            mc = _字节(内容, 2)          # MessageBody.msgContent = FileExtra 字节
+            if mc:
+                文件段 = 解私聊文件(_子(成树(mc), 1))   # FileExtra.file(#1) = NotOnlineFile
+        if 文件段:
+            片段.append(文件段)
 
     if not 片段 and not 是聊天消息(类型号) and not 是系统通知(类型号):
         return None
@@ -806,11 +845,16 @@ def 包成事件(d, 自号):
     """一条解好的消息 → OneBot 事件（MsgPush 和拉历史共用）。"""
     类 = d.get("类型号") or 0
     # 群系统通知（529 系）：进群申请/邀请等，不当聊天消息。临时 dump 原始结构供对字段。
-    if 是系统通知(类):
-        return _系统通知事件(d, 自号)
-    if not 是聊天消息(类):
-        return None
     段们 = d.get("片段") or []
+    # 文件消息（私聊 offline file / 群文件）：解出真实文件段就当聊天消息走，msgType 无关
+    # （真机见 529/167/82 都有）—— 不被 是系统通知(529) 劫走当通知、也不被 是聊天消息 挡。
+    # 真系统通知/控制推送/下载回执没有文件段，仍照旧走 系统通知 或被挡（照 NRM classifyMessageSurvival：有内容留）。
+    有文件 = any((p.get("类型") == "文件") for p in 段们)
+    if not 有文件:
+        if 是系统通知(类):
+            return _系统通知事件(d, 自号)
+        if not 是聊天消息(类):
+            return None
     文本 = "".join(片段转文本(p) for p in 段们)
     # 判群看「类型号 82」或「真群号>0」。私聊（166/141/208/9）群号会被解成 0 而非 None，
     # 旧写法 `(群号 is not None)` 会把私聊误判成 group:0（2026-12-13 修复）。
