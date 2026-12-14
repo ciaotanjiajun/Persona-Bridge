@@ -38,7 +38,8 @@ class 连接看护:
         self.平台 = 平台
         self._次数 = 0            # 连续失败次数
         self._上次失败 = ""       # 最近一次失败原因
-        self._上次恢复 = 0.0      # 最近一次成功连接的时间
+        self._上次恢复 = time.time()  # 最近一次成功连接的时间
+        self._首次失败 = 0.0      # 本轮断线的起点（第一次失败时刻）
         self._状态 = "连接中"     # 连接中 / 重连中 / 已断
         self._起 = time.time()
 
@@ -53,6 +54,8 @@ class 连接看护:
     def 断线(self, 原因: str = ""):
         """记一次断线。算退避、写状态。"""
         self._次数 += 1
+        if self._次数 == 1:
+            self._首次失败 = time.time()
         self._上次失败 = str(原因 or "未知原因")
         self._状态 = "重连中" if self._次数 < 100 else "已断"
         self._写状态()
@@ -67,7 +70,7 @@ class 连接看护:
     def 恢复(self):
         """连上了。清计数、记时间、写状态。"""
         if self._次数 > 0:
-            耗时 = time.time() - (self._起 if self._次数 == 1 else self._上次恢复)
+            耗时 = time.time() - (self._首次失败 or self._上次恢复)
             print("[连接看护] %s 已恢复（经历 %d 次重试，中断 %g 秒）"
                   % (self.平台, self._次数, 耗时), flush=True)
         self._次数 = 0

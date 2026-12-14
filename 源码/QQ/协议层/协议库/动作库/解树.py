@@ -239,19 +239,26 @@ class rkey缓存:
 
 
 def 解图片(体树):
-    """图片元素 → {类型:图片, url, ...}。域名/路径都解不出就 None，不硬拼打不开的链接。"""
+    """图片元素 → {类型:图片, url, 文件名, ...}。
+
+    URL 拼不出来（域名/路径缺、rkey 没换到）但 MD5 文件名还在时，
+    照样返回，让 get_image 去 QQ 本机缓存按 md5 捞原图。
+    什么都解不出才返回 None。
+    """
     m = 体树 if isinstance(体树, 树) else 树(体树)
     域名 = _路串(m, [2, 1, 2, 3])
     路径 = _路串(m, [2, 1, 2, 1])
-    if not 域名 or not 路径 or not 路径.startswith("/download"):
+    文件名 = _路串(m, [2, 1, 1, 1, 4]) or ""
+    能拼链 = bool(域名 and 路径 and 路径.startswith("/download"))
+    if not 能拼链 and not 文件名:
         return None
     rkey = _路串(m, [2, 2, 1, 11, 30]) or rkey缓存.取()
     子类 = _路数(m, [2, 2, 1, 1])
     摘要 = _路串(m, [2, 2, 1, 2]) or ("[动画表情]" if 子类 == 1 else "[图片]")
     return {
         "类型": "图片",
-        "url": ("https://%s%s&spec=0%s" % (域名, 路径, rkey)) if rkey else "",
-        "文件名": _路串(m, [2, 1, 1, 1, 4]) or "",
+        "url": ("https://%s%s&spec=0%s" % (域名, 路径, rkey)) if (能拼链 and rkey) else "",
+        "文件名": 文件名,
         "宽": _路数(m, [2, 1, 1, 1, 6]),
         "高": _路数(m, [2, 1, 1, 1, 7]),
         "大小": _路数(m, [2, 1, 1, 1, 1]),
