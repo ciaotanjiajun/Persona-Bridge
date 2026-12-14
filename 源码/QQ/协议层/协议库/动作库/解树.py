@@ -230,7 +230,13 @@ class rkey缓存:
                 cls._表[int(k)] = str(v)
 
     @classmethod
-    def 取(cls):
+    def 取(cls, 类=0):
+        """按图的场景取 rkey：0=不挑（群图优先），10=私聊图，20=群图。
+        0x9067_202 回表里 10=私聊、20=群聊、2=兜底。用错了 CDN 也 400。"""
+        if 类:
+            v = cls._表.get(类) or cls._表.get(2)
+            if v:
+                return v
         for 键 in (20, 10, 2):
             v = cls._表.get(键)
             if v:
@@ -252,7 +258,8 @@ def 解图片(体树):
     能拼链 = bool(域名 and 路径 and 路径.startswith("/download"))
     if not 能拼链 and not 文件名:
         return None
-    rkey = _路串(m, [2, 2, 1, 11, 30]) or rkey缓存.取()
+    # 新鲜 rkey 优先（缓存每 30 秒从 0x9067_202 刷），消息自带的是建消息那会儿的旧值容易 400
+    rkey = rkey缓存.取() or _路串(m, [2, 2, 1, 11, 30])
     子类 = _路数(m, [2, 2, 1, 1])
     摘要 = _路串(m, [2, 2, 1, 2]) or ("[动画表情]" if 子类 == 1 else "[图片]")
     return {
