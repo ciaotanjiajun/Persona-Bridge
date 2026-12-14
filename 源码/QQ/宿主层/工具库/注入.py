@@ -1301,7 +1301,9 @@ def _前端入口():
     """控制台入口文件：Flutter Web 构建产物优先，没有就退回老的 HTML 控制台。
 
     客户端/ 是 flutter build web 的工程（产物在 客户端/build/web/）。
-    老 前端库/index.html 仍保留作兜底 —— 构建目录空了也不至于白屏。
+    前端库/index.html 是老控制台兜底 —— 注意：前端库已随「删死前端库」清理
+    移除（2026-12-14），兜底只在本地恢复该目录时才生效。构建产物缺失时
+    必须重新构建：cd 客户端 && flutter build web
     """
     flutter = os.path.join(控制台目录, "客户端", "build", "web", "index.html")
     if os.path.isfile(flutter):
@@ -1329,7 +1331,11 @@ def 页面():
         with open(路径, encoding="utf-8") as f:
             文 = f.read()
     except OSError:
-        return "<h1>控制台入口不见了（客户端/build/web/index.html 和 前端/index.html 都没有）</h1>"
+        return ("<h1>控制台入口不见了</h1>"
+                "<p>客户端/build/web/index.html 不存在（Flutter 产物没构建），"
+                "前端库/index.html 也没有（老兜底已移除）。</p>"
+                "<p>修复：<code>cd 连接/源码/控制台/客户端 &amp;&amp; flutter build web</code>，"
+                "构建完刷新本页。</p>")
     # 把构建号塞进去，前端拿它跟自己手上的比（Flutter 页没有这个占位就原样发）
     return 文.replace("__构建__", 构建号())
 
