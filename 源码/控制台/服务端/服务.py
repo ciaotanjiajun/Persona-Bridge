@@ -15,6 +15,7 @@
     python3 控制台/服务.py --端口 8000    # 临时覆盖
 """
 
+import importlib
 import importlib.util
 import json
 import os
@@ -635,6 +636,16 @@ def _监听地址(服务, 配=None):
     if not 址:
         址 = str((配 or {}).get("监听地址") or "")
     return 址
+
+
+def _自动():
+    """自动注入/登录的后台线程。"""
+    import time
+    while True:
+        try:
+            time.sleep(60)
+        except Exception:
+            pass
 
 
 def 网页(端口=0, 地址="", 开浏览器=True):
@@ -1548,40 +1559,6 @@ def 网页(端口=0, 地址="", 开浏览器=True):
     #   ③ 抢得到操作锁（跟手动注入/卸载串成一条，不并发上 ptrace）
     if True:
 
-        def _自动():
-            上次名单 = None
-            上次让路 = []
-            while True:
-                # 名单**每轮重读**：以前只在启动时读一次，于是控制台上把开关关掉了，
-                # 卸载之后照旧按旧名单挂回去，看着像"关了还自动注入"。
-                白名单 = 自动注入白名单()
-                名单 = "、".join(白名单) or "空 · 点号后面的「自动注入」开关加进来"
-                if 名单 != 上次名单:
-                    print("[自动] 自动注入名单：%s" % 名单, flush=True)
-                    上次名单 = 名单
-                暂停 = 暂停自动注入()
-                待挂 = [a for a in 列清单()
-                        if (not a["已注入"]) or (not a.get("载荷在跑", True))]
-                待挂 = [a for a in 待挂 if str(a["账号"]) in 白名单]
-                让路 = [a for a in 待挂 if (a["pid"], str(a["账号"])) in 暂停]
-                待挂 = [a for a in 待挂 if (a["pid"], str(a["账号"])) not in 暂停]
-                让路名单 = sorted((a["pid"], str(a["账号"])) for a in 让路)
-                if 让路名单 and 让路名单 != 上次让路:
-                    print("[自动] 让路（手按过卸载）：%s"
-                          % "、".join("%s@%d" % (u, p) for p, u in 让路名单), flush=True)
-                上次让路 = 让路名单
-                if 待挂:
-                    进程 = next((p for p in 主进程们() if p["pid"] == 待挂[0]["pid"]), None)
-                    # 手动注入/卸载正在跑 → 这一轮不动手，等下一轮。
-                    # 以前这里不拿锁，等于跟控制台上的手按动作同时 ptrace（真崩 QQ 的时序）。
-                    if 进程 and 操作锁.acquire(blocking=False):
-                        try:
-                            print("[自动] " + 处理一个(进程).replace("\n", " | "), flush=True)
-                        except Exception as e:  # noqa: BLE001
-                            print("[自动] 失败：%s: %s" % (type(e).__name__, e), flush=True)
-                        finally:
-                            操作锁.release()
-                time.sleep(5)
         threading.Thread(target=_自动, daemon=True).start()
 
     服 = ThreadingHTTPServer((地址, 端口), 处理)

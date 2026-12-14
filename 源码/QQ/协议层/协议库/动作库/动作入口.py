@@ -45,34 +45,6 @@ def _是HTTP请求(首行):
     return 首行.startswith((b"POST ", b"GET ", b"PUT ", b"DELETE ", b"OPTIONS "))
 
 
-def _陪(连):
-    try:
-        缓 = b""
-        # 1. 先攒够第一行，判断是 HTTP 还是行协议
-        while b"\n" not in 缓 and (b"\r\n" not in 缓):
-            块 = 连.recv(65536)
-            if not 块:
-                return
-            缓 += 块
-        # 分出首行
-        if b"\r\n" in 缓:
-            首行, 缓 = 缓.split(b"\r\n", 1)
-        else:
-            首行, 缓 = 缓.split(b"\n", 1)
-
-        if _是HTTP请求(首行):
-            _陪HTTP(连, 首行, 缓)
-        else:
-            _陪行协议(连, 首行, 缓)
-    except Exception as e:                                      # noqa: BLE001
-        print("[QQ动作层] 连接异常：%s" % e, flush=True)
-    finally:
-        try:
-            连.close()
-        except Exception:                                      # noqa: BLE001
-            pass
-
-
 def _陪HTTP(连, 首行, 剩):
     """HTTP POST /<action> + JSON body → HTTP 200 + JSON result。"""
     try:
@@ -189,3 +161,28 @@ def _陪行协议(连, 首行, 剩):
 
 if __name__ == "__main__":
     启动(os.environ.get("QQ_ACTION_WORKER", "127.0.0.1:3031"))
+
+
+def _陪(连):
+    """连接处理线程：读首行，判协议，派给 _陪HTTP 或 _陪行协议。"""
+    try:
+        首行 = 连.recv(4096)
+        if not 首行:
+            连.close()
+            return
+        # 找到第一个换行，剩下的给处理函数
+        i = 首行.find(b"\n")
+        if i >= 0:
+            剩 = 首行[i+1:]
+            首行 = 首行[:i]
+        else:
+            剩 = b""
+        if _是HTTP请求(首行):
+            _陪HTTP(连, 首行, 剩)
+        else:
+            _陪行协议(连, 首行, 剩)
+    except Exception:
+        try:
+            连.close()
+        except Exception:
+            pass

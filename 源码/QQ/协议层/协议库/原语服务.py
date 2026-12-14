@@ -14,7 +14,6 @@ import urllib.request
 import urllib.parse
 
 import 造
-from 解树 import 树
 
 _端 = None            # 协议端实例（跑起来后 绑定）
 

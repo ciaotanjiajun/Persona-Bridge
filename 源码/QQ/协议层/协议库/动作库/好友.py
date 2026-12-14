@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """friend.py —— QQ 好友动作（Python 常变层）。"""
 
-from 解树 import 树
 import 造
 
 

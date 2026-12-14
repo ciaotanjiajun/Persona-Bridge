@@ -19,6 +19,7 @@ from 帧会话 import 帧会话, 帧, OP_发请求
 
 
 class 钩子:
+
     def __init__(self, 运行时目录):
         self.帧会话 = 帧会话(运行时目录)
         self.运行时目录 = 运行时目录
@@ -31,6 +32,18 @@ class 钩子:
         self.载荷pid = 0
         self._收包线程 = None
         self._停 = False
+
+    # ------------------------------------------------ 收包
+    def _收包跑(self):
+        """收包线程：从 recv.sock 读帧并分发。"""
+        while not self._停:
+            try:
+                f = self.帧会话.接收recv()
+                self._处理帧(f)
+            except Exception:
+                if self._停:
+                    break
+                time.sleep(0.05)
 
     # ------------------------------------------------ 连接
     def 连接(self):
@@ -73,17 +86,6 @@ class 钩子:
         """后台线程从 recv.sock 收帧并分发（上行 → 回调；应答 → 缓存）。"""
         self._收包线程 = threading.Thread(target=self._收包跑, daemon=True)
         self._收包线程.start()
-
-    def _收包跑(self):
-        while not self._停:
-            try:
-                f = self.帧会话.接收recv()
-            except Exception:                                    # noqa: BLE001
-                if self._停:
-                    return
-                time.sleep(0.2)
-                continue
-            self._处理帧(f)
 
     def _处理帧(self, f):
         cmd = f.命令名()

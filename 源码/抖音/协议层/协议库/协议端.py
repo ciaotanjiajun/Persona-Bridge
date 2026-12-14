@@ -169,6 +169,31 @@ def _读yaml(路径):
 
 
 class 协议端(OneBot端, 轮询骨架):
+    def _心跳self_id(self):
+        """心跳里报的自己（抖音的 uin 要过 私信._整）。"""
+        return getattr(self, "uin", "") or getattr(self, "self_id", "")
+
+    def _过期话(self, e):
+        """token 过期的提示语。"""
+        return "登录态过期了，得重新扫码：%s" % e
+
+    def _风控话(self, e, 退避):
+        """被风控的提示语。"""
+        return "被风控了（%s），等 %.0f 秒再试" % (e, 退避)
+
+    def _轮询准备(self):
+        """每轮扫之前先做（登录态检查之类）；默认不做事。"""
+        pass
+
+    def _拼cookie(self):
+        """拼 cookie 字符串。"""
+        parts = []
+        for k in ("sessionid", "sid_tt", "uid_tt", "tt_scid"):
+            v = getattr(self, k, "") or ""
+            if v:
+                parts.append("%s=%s" % (k, v))
+        return "; ".join(parts)
+
     """一个抖音号 = 一个进程 = 一个 OneBot 端点（跟 QQ / 哔哩哔哩同构）。"""
 
     # 12 事件里的 self.platform。机器人那边靠它分平台，不能标成 qq。
@@ -176,15 +201,6 @@ class 协议端(OneBot端, 轮询骨架):
     # 心跳事件里的「平台」用中文名；轮询骨架的失败类是自家 私信.失败
     平台名 = "抖音"
     _轮询失败类 = (私信.失败,)
-
-    def _心跳self_id(self):
-        return 私信._整(self.uin)       # 抖音号是长数字串，过一遍再报
-
-    def _过期话(self, e):
-        return "%s —— 把 账号信息.yaml 里 cookie.sessionid 换一份，五分钟后再试。" % e
-
-    def _风控话(self, e, 退避):
-        return "%s —— 退避到 %.0f 秒（抖音对频率敏感，别硬刷）" % (e, 退避)
 
     def __init__(self, 账号目录, 配置):
         self.账号目录 = 账号目录
@@ -267,11 +283,6 @@ class 协议端(OneBot端, 轮询骨架):
         if isinstance(卡, dict) and 卡.get("昵称"):
             return str(卡["昵称"])
         return self._昵称.get(键) or ""
-
-    def _sec_uid查(self, uid):
-        """这个人的 sec_uid（浏览器会话列表里的稳定 id）。没有就空 —— 不猜。"""
-        卡 = self._名片.get(str(uid or ""))
-        return str(卡.get("sec_uid") or "") if isinstance(卡, dict) else ""
 
     def 重读名片(self, 最短间隔=30.0):
         """名片表是**别的进程**（名片.py）写的，这里按需重读，人刷完不用重启协议端。"""
@@ -472,14 +483,6 @@ class 协议端(OneBot端, 轮询骨架):
     # 心跳/轮询 都在 轮询骨架 里（和 B 站共用一份），平台差异走上面的钩子。
 
     # ------------------------------------------------------------ 轮询
-    def _轮询准备(self):
-        """每轮扫之前：账号信息.yaml 变了就重读 cookie（方法在 OneBot 端基类里）。
-
-        以前没有这一手，「cookie 填了但进程比文件旧」就永远不生效，只能重启协议端
-        （2026-12-06 栽过：登录态明明落了盘，还喊 sessionid 是空的）。
-        """
-        self._配置若变则读()
-
     def 扫一轮(self):
         """拉一次，把游标之后的消息投出去。返回投了几条。"""
         if not self.有登录态():

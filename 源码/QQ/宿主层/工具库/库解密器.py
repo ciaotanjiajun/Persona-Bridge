@@ -248,7 +248,7 @@ def 主函数():
     args = ap.parse_args()
 
     口令 = (args.密钥 or 取密钥(args.库, args.令牌)).encode()
-    图 = open(args.库, "rb").read()
+    with open(args.库, "rb") as _f: 图 = _f.read()
     明文, 参数 = 解整库(图, 口令)
 
     用了wal = 0

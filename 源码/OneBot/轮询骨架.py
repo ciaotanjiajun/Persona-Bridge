@@ -36,6 +36,10 @@ class 轮询骨架:
     def _过期话(self, e):
         return "%s —— 登录态过期了，把 账号信息.yaml 的 cookie 换一份。" % e
 
+    def _续期(self):
+        """登录态过期时的自动续期钩子。子类有续期能力就覆写，返回 True=续上了。"""
+        return False
+
     def _风控话(self, e, 退避):
         return "%s —— 退避到 %.0f 秒（别硬刷）" % (e, 退避)
 
@@ -57,6 +61,14 @@ class 轮询骨架:
 
     def 轮询(self):
         _日志轮 = 0                     # 节流：每 30 轮打一条常规日志，别刷屏
+        # 连接看护：失败写因 + 状态上报（退避数字沿用骨架自己的三档，不重复造）
+        import sys, os
+        _onebot_dir = os.path.dirname(os.path.abspath(__file__))  # OneBot/
+        _src_dir = os.path.dirname(_onebot_dir)                    # 源码/
+        if _src_dir not in sys.path:
+            sys.path.insert(0, _src_dir)
+        from OneBot.连接看护 import 连接看护
+        _看护 = 连接看护(self.平台名 or "轮询端")
         while not self._停.is_set():
             try:
                 self._轮询准备()
@@ -68,6 +80,7 @@ class 轮询骨架:
                 self._统计["轮"] = self._统计.get("轮", 0) + 1
                 self._统计["投递消息"] = self._统计.get("投递消息", 0) + int(n or 0)
                 self._最后成功 = time.time()
+                _看护.恢复()                    # 状态：连接中
                 # 常规日志：每 30 轮打一条心跳，证明「还在跑」，不是哑巴。
                 _日志轮 += 1
                 if _日志轮 % 30 == 0:
@@ -79,16 +92,29 @@ class 轮询骨架:
                 self._种子 = True
                 self._统计["失败"] = self._统计.get("失败", 0) + 1
                 if getattr(e, "是过期", False):
+                    # 先试自动续期（子类有 _续期 钩子就续，续不上再等人来弄）
+                    已续 = False
+                    try:
+                        已续 = bool(self._续期())
+                    except Exception:
+                        pass
+                    if 已续:
+                        日志控制.打("常规", "登录态自动续期成功，继续轮询")
+                        _看护.恢复()
+                        continue
                     日志控制.打("错误", self._过期话(e))
+                    _看护.断线("token expired")
                     self._停.wait(300)                 # 过期：每 5 分钟试一次
                 elif getattr(e, "是风控", False):
                     # -509「请求过于频繁」这类是明说的：起步 2 分钟，逐步爬到 10 分钟顶。
                     # 顶从 5 分钟拉到 10 分钟：B 站对连着刷的号罚得更久（2026-12-05 日志）。
                     self._退避 = min(max(self._退避 * 1.6, 120), 600)
                     日志控制.打("错误", self._风控话(e, self._退避))
+                    _看护.断线("rate limited: %s" % e)
                     self._停.wait(self._退避)
                 else:
                     日志控制.打("错误", self._失败话(e, self.轮询秒))
+                    _看护.断线(str(e))
                     self._停.wait(self.轮询秒)
             except Exception as e:                     # noqa: BLE001
                 self._种子 = True
@@ -96,4 +122,5 @@ class 轮询骨架:
                 # 硬刷只会让平台丢连接丢得更勤。退避起步 1 分钟、爬到 10 分钟顶。
                 self._退避 = min(max(self._退避 * 1.5, 60), 600)
                 日志控制.打("错误", self._出错话(e, self._退避))
+                _看护.断线("network: %s" % e)
                 self._停.wait(self._退避)

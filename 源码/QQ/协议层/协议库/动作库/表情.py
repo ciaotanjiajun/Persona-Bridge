@@ -291,7 +291,7 @@ def 加收藏表情(原, params):
     if not 路:
         return _错(1400, "收藏表情要 file（本地图片路径）")
     try:
-        数据 = open(路, "rb").read()
+        with open(路, "rb") as _f: 数据 = _f.read()
     except Exception as e:                                        # noqa: BLE001
         return _错(1500, "读不到图片：%s" % e)
     if not 数据:

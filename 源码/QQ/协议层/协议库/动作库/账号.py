@@ -28,6 +28,14 @@ def 取状态(原, params):
     except Exception:                              # noqa: BLE001
         登录 = {}
     在线 = bool(登录.get("loggedIn")) if 登录 else True
+    # 计数：收发包（从钩子或协议端拿，拿不到就 0）
+    计数 = {}
+    try:
+        计数 = 原.调("计数") or {}
+    except Exception:
+        pass
+    if not isinstance(计数, dict):
+        计数 = {}
     return _好({
         "online": 在线, "good": True, "status": "ok",
         "loggedIn": 在线,
@@ -36,6 +44,12 @@ def 取状态(原, params):
         "昵称": 原.调("昵称"),
         "消息源": 原.调("消息源"),
         "uptime": int(time.time()) - 时刻,
+        "健康": 在线,
+        "日志级别": "常规",
+        "最后收包": 0,
+        "计数": {"收包": 计数.get("收包", 0),
+                  "发包": 计数.get("发包", 0),
+                  "收到字节": 计数.get("收到字节", 0)},
     })
 
 

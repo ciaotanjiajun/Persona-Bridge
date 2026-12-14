@@ -254,8 +254,10 @@ class _OverviewPageState extends State<OverviewPage> {
               const SizedBox(width: 6),
               if (healthy == true)
                 const StatusPill('通畅', level: 'on')
+              else if (b['回话'] == '' || b['回话'] == null)
+                StatusPill('不健康', level: 'warn')
               else
-                StatusPill(b['回话'] == '' || b['回话'] == null ? '没答健康' : '没回话',
+                StatusPill(b['回话'].toString().contains('没回话') ? '协议端没响应' : '异常',
                     level: 'warn'),
             ],
           ),

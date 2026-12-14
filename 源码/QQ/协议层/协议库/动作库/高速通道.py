@@ -274,7 +274,7 @@ def _量尺寸(数据):
 def 看图(路径):
     """读图片文件 → {size,md5,sha1,name,width,height,pic_format}。"""
     import hashlib, os
-    数据 = open(路径, "rb").read()
+    with open(路径, "rb") as _f: 数据 = _f.read()
     if not 数据:
         raise RuntimeError("文件是空的")
     宽, 高 = _量尺寸(数据)

@@ -10,10 +10,6 @@ from 解树 import 树
 import 造
 
 
-def _好(data):
-    return {"status": "ok", "retcode": 0, "message": "success", "data": data}
-
-
 def _错(码, 话, data=None):
     return {"status": "failed", "retcode": int(码), "message": 话, "data": data}
 

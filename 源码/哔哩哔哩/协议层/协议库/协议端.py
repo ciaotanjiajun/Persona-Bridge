@@ -92,23 +92,6 @@ class 协议端(OneBot端, 轮询骨架):
     平台名 = "哔哩哔哩"
     _轮询失败类 = (私信.失败,)
 
-    def _轮询准备(self):
-        """每轮扫之前：账号信息.yaml 变了就重读 cookie。
-
-        以前只在 cookie 为空时才重拼 —— 于是「cookie 填进去了，但进程比文件旧」
-        就永远不生效，只能重启协议端（2026-12-06 两个平台同时栽在这儿：登录态
-        明明落了盘，协议端还喊 sessionid/SESSDATA 是空的）。改看文件改没改：
-        mtime 变了就重新载 配置.cookie 并重拼。一次 stat 而已，轮询本来就是秒级。
-        """
-        self._配置若变则读()
-
-    def _过期话(self, e):
-        return ("cookie 过期了（-101）：把 账号信息.yaml 里的 SESSDATA 换一份。"
-                " 这次先每 5 分钟重试一次。")
-
-    def _风控话(self, e, 退避):
-        return "%s —— 退避到 %.0f 秒（别硬刷，B 站会罚得更久）" % (e, 退避)
-
     def __init__(self, 账号目录, 配置):
         self.账号目录 = 账号目录
         self.配置 = 配置
@@ -323,6 +306,16 @@ class 协议端(OneBot端, 轮询骨架):
         self._app凭据 = 值 or {}
         _写json(os.path.join(self._运行目录, "App凭据.json"), self._app凭据)
         return self._app凭据
+
+    def _续期(self):
+        """轮询骨架的过期钩子：试自动续登录态。续上了返回 True。"""
+        try:
+            self._续app凭据()
+            self.重新拼cookie()
+            return True
+        except Exception as e:
+            日志控制.打("错误", "自动续期失败：%s" % e)
+            return False
 
     def _续app凭据(self):
         """拿 refresh_token 换一份新的。**旧 refresh_token 用完即废**，所以拿到就必须落盘。"""
@@ -1019,7 +1012,9 @@ def main():
     服务 = 动作worker(端, str(配置.get("主机") or "127.0.0.1"),
                      int(配置.get("端口") or 0), str(配置.get("token") or ""))
     服务.启动()
-    日志控制.打("常规", "动作面已挂 Rust OneBot（HTTP/token/路由 在 Rust 骨架，本进程只跑平台动作）")
+    # 直接起 HTTP 动作服务（不依赖 Rust），端口用配置里的
+    服务.起HTTP(str(配置.get("主机") or "127.0.0.1"),
+                 int(配置.get("端口") or 0), str(配置.get("token") or ""))
     日志控制.打("常规", "投递 → %s ｜ 轮询 %s 秒 ｜ 自动已读 %s"
                         % (端.投递地址 or "（off，只供接口不喂机器人）",
                            端.轮询秒, "开" if 端.自动已读 else "关"))

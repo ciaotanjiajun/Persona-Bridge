@@ -38,20 +38,6 @@ except ImportError:
 
 
 # ================================================================ 工具
-def _跑异步(协程, 超时=10):
-    """从同步代码里跑一个协程，返回结果。"""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop and loop.is_running():
-        # 已在事件循环里，用线程跑（极少见）
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(1) as ex:
-            return ex.submit(asyncio.run, 协程).result(timeout=超时)
-    return asyncio.run(asyncio.wait_for(协程, 超时))
-
-
 # ================================================================ 事件广播总线
 class 事件总线:
     """事件分发给所有已连接的 WS 客户端。线程安全。"""
@@ -281,7 +267,8 @@ class WS客户端:
 
     对端是 NapCat/NoneBot 等，我们当 OneBot 端，推事件 + 接 API。
     连接头带 `X-Client-Role: Universal|Api|Event`（和 SnowLuma 一致）。
-    断线自动重连（默认 5s）。
+    断线自动重连：指数退避 1s→2s→4s→…→60s 封顶，无限重试（学 NeroNet）。
+    失败写因 + 状态上报由 连接看护 负责。
     """
 
     def __init__(self, 协议端, url, token="", 角色="Universal", 重连毫秒=5000):
@@ -294,6 +281,9 @@ class WS客户端:
         self._线程 = None
         self._ws = None
         self._已停 = False
+        # 连接看护：指数退避 + 失败写因 + 状态上报
+        from OneBot.连接看护 import 连接看护
+        self._看护 = 连接看护("OneBot-WS-%s" % 角色)
 
     def 启动(self):
         if not _WS_OK:
@@ -317,6 +307,7 @@ class WS客户端:
                 async with websockets.connect(self.url, additional_headers=头,
                                                max_size=20 * 1024 * 1024) as ws:
                     self._ws = ws
+                    self._看护.恢复()
                     日志控制.打("常规", "WS 反向连接已建立 %s" % self.url)
                     # 发生命周期帧
                     self_id = self._取self_id()
@@ -328,11 +319,31 @@ class WS客户端:
                     async for 消息 in ws:
                         await self._处理入站(消息)
             except Exception as e:
-                日志控制.打("错误", "WS 反向连接失败 %s：%s" % (self.url, e))
+                原因 = self._分类失败(e)
+                self._看护.断线(原因)
+                日志控制.打("错误", "WS 反向连接失败 %s：%s（%s）" % (self.url, e, 原因))
             finally:
                 self._ws = None
             if not self._已停:
-                await asyncio.sleep(self.重连毫秒 / 1000.0)
+                await asyncio.sleep(self._看护.等())
+
+    @staticmethod
+    def _分类失败(e) -> str:
+        """把异常分类成人话原因（学 NeroNet 的「失败写因」）。"""
+        s = str(e).lower()
+        if "401" in s or "403" in s:
+            return "token expired or forbidden"
+        if "404" in s:
+            return "endpoint not found"
+        if "timeout" in s or "timed out" in s:
+            return "heartbeat timeout"
+        if "refused" in s:
+            return "connection refused"
+        if "reset" in s or "closed" in s:
+            return "socket closed"
+        if "dns" in s or "name resolution" in s or "getaddrinfo" in s:
+            return "dns resolution failed"
+        return "unknown: %s" % e
 
     async def _处理入站(self, 消息):
         if self.角色 == "Event":

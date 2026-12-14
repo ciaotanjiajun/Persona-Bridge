@@ -8,7 +8,6 @@
 
 import os
 import hashlib
-import random
 import time
 
 import 造
@@ -30,7 +29,7 @@ def _量尺寸(数据):
 
 def 看图(路径):
     """读文件算 md5/sha1/宽高/格式。md5/sha1 是**字节数组**（构造时再转小写 hex 串）。"""
-    数据 = open(路径, "rb").read()
+    with open(路径, "rb") as _f: 数据 = _f.read()
     宽, 高 = _量尺寸(数据)
     后缀 = os.path.splitext(路径)[1].lstrip(".")
     return {

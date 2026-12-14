@@ -6,11 +6,9 @@
 只认 p_skey + g_tk（bkn = djb2(p_skey)）。经 取网页 原语传输。
 """
 
-import base64
 import json as _json
 import urllib.parse
 
-import 造
 
 
 def _好(data):
@@ -40,10 +38,6 @@ def _urlenc(s):
     return urllib.parse.quote(str(s), safe="")
 
 
-def _base64(数据):
-    return base64.b64encode(数据).decode()
-
-
 def _凭据(原):
     """拿 qzone p_skey + bkn + **正确 cookie 串**。
 
@@ -62,10 +56,6 @@ def _凭据(原):
     # 正确 cookie：p_skey + uin=o / p_uin=o（o 前缀是登录态被认的关键）
     串 = "p_skey=%s; uin=o%s; p_uin=o%s" % (p_skey, uin, uin)
     return {"p_skey": p_skey, "bkn": bkn, "uin": uin, "域": "qzone.qq.com", "串": 串, "罐": 罐}
-
-
-def _拼cookie(罐):
-    return "; ".join("%s=%s" % (k, v) for k, v in (罐 or {}).items() if v)
 
 
 def _urlenc_join(参):

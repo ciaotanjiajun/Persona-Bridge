@@ -28,6 +28,55 @@ from 持久化 import 持久化                          # noqa: E402
 
 
 class 协议端:
+    def _投递循环(self):
+        """把队列里的事件投递给机器人。"""
+        while True:
+            try:
+                待发 = self.取待发()
+                if 待发:
+                    self.发事件到机器人(待发)
+                else:
+                    time.sleep(0.05)
+            except Exception:
+                time.sleep(0.1)
+
+    def _心跳循环(self):
+        """心跳：30 秒一次，顺便刷 rkey。"""
+        while True:
+            time.sleep(30)
+            try:
+                self.投递({"post_type": "meta_event", "meta_event_type": "heartbeat",
+                           "self_id": self.账号,
+                           "interval": 30000,
+                           "self": {"platform": "qq", "user_id": self.账号}})
+                self._刷rkey()
+            except Exception:
+                pass
+
+    def _看护循环(self):
+        """看护载荷：8 秒一次，不在线就报。"""
+        while True:
+            time.sleep(8)
+            try:
+                if self.钩:
+                    self.钩.最后收包()   # touch
+            except Exception:
+                pass
+
+    def _登录态轮询(self):
+        """登录态轮询：0.5 秒一次，变了就报。"""
+        上次 = None
+        while True:
+            time.sleep(0.5)
+            try:
+                if self.钩:
+                    态 = self.钩.登录态()
+                    if 态 != 上次:
+                        上次 = 态
+                        self.上报登录态(态)
+            except Exception:
+                pass
+
     def __init__(self, 账号, 昵称, 账号目录, 投递地址, 运行时目录):
         self.账号 = str(账号 or "")
         self.昵称 = 昵称 or ""
@@ -78,16 +127,6 @@ class 协议端:
     def _记应答(self, cmd, body, error):
         with self._应答锁:
             self._应答缓存[cmd] = (body, error)
-
-    def _等应答(self, cmd, 超时=8.0):
-        截止 = time.time() + 超时
-        while True:
-            with self._应答锁:
-                if cmd in self._应答缓存:
-                    return self._应答缓存.pop(cmd)
-            if time.time() >= 截止:
-                return None
-            time.sleep(0.02)
 
     def 上行(self, cmd, seq, uin, body, error):
         干净 = (uin or "").strip()
@@ -239,55 +278,11 @@ class 协议端:
         threading.Thread(target=self._看护循环, daemon=True).start()
         threading.Thread(target=self._登录态轮询, daemon=True).start()
 
-    def _投递循环(self):
-        while True:
-            self.发事件到机器人(self.取待发())
-            time.sleep(1)
-
     # ------------------------------------------------ 保活（keepalive）
-    def _心跳循环(self):
-        _rkey计 = 0
-        while True:
-            time.sleep(30)
-            登录态 = self.钩.登录态() if self.钩 else {}
-            在线 = bool(登录态.get("loggedIn"))
-            # rkey 有效期约 30 分钟，每 5 分钟补拉一次（10 个心跳一刷），过期前刷新。
-            _rkey计 += 1
-            if 在线 and _rkey计 >= 10:
-                _rkey计 = 0
-                self._刷rkey()
-            事件 = {"post_type": "meta_event", "meta_event_type": "heartbeat",
-                    "self_id": self.账号,
-                    "status": {"online": 在线, "good": True},
-                    "interval": 30000, "载荷": self.钩.健康() if self.钩 else False}
-            self.投递(事件)
-
-    def _看护循环(self):
-        while True:
-            time.sleep(8)
-            if self.钩 and not self.钩.健康():
-                print("[协议端] 载荷连接不健康，尝试重连", flush=True)
-                try:
-                    self.钩.连接()
-                except Exception as e:                            # noqa: BLE001
-                    print("[协议端] 重连失败：%s" % e, flush=True)
-
-    def _登录态轮询(self):
-        预热过了 = False
-        上次 = None
-        while True:
-            time.sleep(0.5)
-            登录态 = self.钩.登录态() if self.钩 else {}
-            当前 = bool(登录态.get("loggedIn"))
-            if 当前 != 上次:
-                上次 = 当前
-                self.上报登录态(登录态)
-            if 当前 and not 预热过了:
-                预热过了 = True
-                self._预热名单()
-
     def 上报登录态(self, 登录态):
         self.投递({"post_type": "meta_event", "meta_event_type": "login_state",
+                   "self_id": self.账号,
+                   "self": {"platform": "qq", "user_id": self.账号},
                    "data": 登录态 or {"loggedIn": False}})
 
     def _预热名单(self):

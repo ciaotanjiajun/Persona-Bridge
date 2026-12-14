@@ -420,11 +420,6 @@ def 标记已读(原, params):
 # ================================================================ 查询剩余域（对应 Rust actions/query.rs 后半段）
 # 纯发包组 JSON：构造 → 发包 → 解树 → 组结果。字段号逐个照抄 query.rs。
 
-def _取数(d, k):
-    v = (d or {}).get(k)
-    return int(v) if isinstance(v, (int, float)) else 0
-
-
 def 艾特全体剩余(原, params):
     """get_at_all_remain —— 0x8a7_0。#2 群剩、#3 号剩、#6 可艾特。"""
     群号 = params.get("group_id") or 0
@@ -541,7 +536,6 @@ def 原始转储(原, params):
 
 def 取库密钥(原, params):
     """get_db_key —— 0xcde_2。读库文件头部 47 处 128 字符 hex 盐 → 换密钥。"""
-    import binascii
     路 = params.get("db_path") or ""
     if not 路:
         return _错(1400, "缺 db_path")

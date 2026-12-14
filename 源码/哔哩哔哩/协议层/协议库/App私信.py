@@ -83,14 +83,6 @@ def _消息(号, 字节):
     return _键(号, 2) + _变长(len(字节)) + 字节
 
 
-def _重复整数(号, 们):
-    """repeated int64 默认 packed：一个 length-delimited 里连着排 varint。"""
-    if not 们:
-        return b""
-    体 = b"".join(_变长(v) for v in 们)
-    return _键(号, 2) + _变长(len(体)) + 体
-
-
 def _解包(字节):
     """最小 protobuf 解析：认 0（varint）/ 1（定长8）/ 2（长度前缀）/ 5（定长4）。
 

@@ -429,15 +429,6 @@ def _找待处理请求(原, 群号, 目标uid, 类型名):
     return None
 
 
-def _线转字典(根):
-    """线消息 → 轻量 dict（Rust 的 oidb::线消息转字典）。这里给结构化字段，够群申请用。"""
-    if isinstance(根, str):
-        根 = 造.解包(根)
-    return {"原始_hex": getattr(根, "原始hex", "") or ""} if not hasattr(根, "全部字段") else {
-        "字段数": len(根.全部字段())
-    }
-
-
 # ================================================================ 网页公告（web.qun.qq.com announce）
 def _群网页(原, 路径, 表单, 来源):
     罐, 串, 调试 = _换罐(原, "qun.qq.com")

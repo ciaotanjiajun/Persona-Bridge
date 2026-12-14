@@ -305,11 +305,6 @@ def 净字(s):
     return re.sub(r"\s+", "", str(s or ""))
 
 
-def _净空(s):
-    import re
-    return re.sub(r"\\s+", "", str(s or ""))
-
-
 def 找at面板(页器):
     """把输入框 @ 出来的成员面板抄下来。回 None = 面板没弹（私信不弹，群里才弹）。"""
     try:
@@ -349,7 +344,7 @@ def _滚到眼前(页器, 名):
         .filter((e) => e.children.length === 0 && 净2(e.innerText) === 净2(nm))[0];
       if (叶 && 叶.scrollIntoView) 叶.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     })( DESCRIBE )
-    """.replace("DESCRIBE", __import__("json").dumps(str(名))))
+    """.replace("DESCRIBE", json.dumps(str(名))))
     页器.等(0.4)
 
 
@@ -416,7 +411,7 @@ def 插入at(页器, 名):
               点.dispatchEvent(new MouseEvent(型, { bubbles: true, cancelable: true, view: window }));
           }
         })( DESCRIBE )
-        """.replace("DESCRIBE", __import__("json").dumps(str(名))))
+        """.replace("DESCRIBE", json.dumps(str(名))))
         页器.等(0.9)
         if 框里at数(页器) > 前:
             return _收工(页器, 名, 前, True)
@@ -638,3 +633,8 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _净空(文本):
+    """净空处理。"""
+    return str(文本 or "").strip()

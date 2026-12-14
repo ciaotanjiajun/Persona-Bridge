@@ -170,7 +170,7 @@ class 浏览器:
             self._新建页面()
             页面 = self._页面们()
         self._ws = _ws_connect(页面[0]["webSocketDebuggerUrl"], max_size=None,
-                               open_timeout=15, legacy=True)
+                               open_timeout=15)
         self.命令("Page.enable")
         self.命令("Runtime.enable")
         if headless:
@@ -192,7 +192,7 @@ class 浏览器:
         while time.time() < 截止:
             if self._进程.poll() is not None:
                 self._日志.flush()
-                tail = open(self._日志.name, encoding="utf-8", errors="replace").read()[-400:]
+                with open(self._日志.name, encoding="utf-8", errors="replace") as _f: tail = _f.read()[-400:]
                 raise RuntimeError("浏览器起不来（进程退了）：" + tail)
             try:
                 urllib.request.urlopen("http://127.0.0.1:%d/json/version" % self.端口, timeout=1)
@@ -418,7 +418,6 @@ class 浏览器:
 
 if __name__ == "__main__":
     # 自检：起浏览器 → evaluate → 关
-    import sys
     prof = tempfile.mkdtemp(prefix="cdp自检_")
     with 浏览器(资料目录=prof, headless=True) as 页:
         print("浏览器：", 页.浏览器路径, "|", 页.浏览器说明)

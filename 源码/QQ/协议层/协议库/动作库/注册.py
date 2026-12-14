@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import importlib
 # -*- coding: utf-8 -*-
 """注册.py —— QQ 动作总入口（Python 常变层的分发器）。
 
@@ -10,17 +11,13 @@
 原语经 原语客户端（跨语言到 Rust 原语服务）调。
 """
 
-import os
 
 from 原语客户端 import 原语, 端点
 
-# 逐个翻译好的动作模块登记在这里（还没翻的先不登记，走 Rust 兜底）。
+# 逐个翻译好的动作模块登记在这里。
 模块们 = []
 for _名 in ("消息", "查询", "群管", "账号", "好友", "群设置", "表情", "媒体", "空间", "转发", "群扩展", "群文件", "闪照", "高速通道", "语音"):
-    try:
-        模块们.append(__import__(_名))
-    except Exception as e:                                       # noqa: BLE001
-        print("[动作库] 加载 %s 失败：%s" % (_名, e), flush=True)
+    模块们.append(importlib.import_module(_名))
 
 _原 = None
 

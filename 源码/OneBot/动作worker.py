@@ -41,6 +41,29 @@ def _端点():
 
 
 class 动作worker:
+    def _服务(self):
+        """接受 Rust 骨架的连接，读一行 action，答一行结果。"""
+        while self._跑:
+            try:
+                连, _ = self._监听.accept()
+            except socket.timeout:
+                continue
+            except Exception:
+                if self._跑:
+                    time.sleep(0.1)
+                continue
+            try:
+                行 = self._读行(连)
+                if 行:
+                    self._答一行(连, 行)
+            except Exception:
+                pass
+            finally:
+                try:
+                    连.close()
+                except Exception:
+                    pass
+
     """把 `协议端.处理动作` 挂到 Rust OneBot 骨架的本地动作后端。
 
     跟旧 `动作服务` 同接口：`启动()` 起线程、`停()` 收工。
@@ -78,9 +101,68 @@ class 动作worker:
         except Exception:                                        # noqa: BLE001
             pass
 
+    # ---- HTTP 直接服务（不依赖 Rust） ----
+    def 起HTTP(self, 主机=None, 端口=None, token=None):
+        """直接起 HTTP 动作服务（POST /<action> + JSON body），不等 Rust。
+
+        跟 QQ 动作入口.py 同协议：机器人 http_json 直接调。
+        """
+        import http.server
+        import urllib.parse
+        _host = 主机 or "127.0.0.1"
+        _port = int(端口 or 0)
+        _token = token or self.token or ""
+        _协议端 = self.协议端
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                路 = self.path.split("?")[0].lstrip("/")
+                if _token:
+                    auth = self.headers.get("Authorization") or ""
+                    if auth not in ("Bearer " + _token, "Token " + _token, _token):
+                        self.send_response(403)
+                        self.end_headers()
+                        self.wfile.write(b'{"status":"failed","retcode":1403}')
+                        return
+                try:
+                    长 = int(self.headers.get("Content-Length") or 0)
+                    体 = self.rfile.read(长) if 长 else b"{}"
+                    import json as _j
+                    params = _j.loads(体) if 体.strip() else {}
+                except Exception:
+                    params = {}
+                try:
+                    答 = _协议端.处理动作(路, params)
+                except Exception as e:
+                    答 = {"status": "failed", "retcode": 1500, "message": str(e)}
+                import json as _j
+                出 = _j.dumps(答, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(出)))
+                self.end_headers()
+                self.wfile.write(出)
+
+        self._http = http.server.ThreadingHTTPServer((_host, _port), _Handler)
+        self._http_port = self._http.server_address[1]
+        threading.Thread(target=self._http.serve_forever, daemon=True,
+                         name="onebot-http").start()
+        日志控制.打("常规", "HTTP 动作服务已挂 http://%s:%d（不依赖 Rust）"
+                            % (_host, self._http_port))
+        return self._http_port
+
+    def 停HTTP(self):
+        try:
+            if self._http:
+                self._http.shutdown()
+        except Exception:                                        # noqa: BLE001
+            pass
+
     def _写端点(self):
         try:
-            import 层路径
             目 = getattr(self.协议端, "账号目录", "") or ""
             if 目:
                 with open(os.path.join(目, "动作端点.json"), "w", encoding="utf-8") as f:
@@ -89,38 +171,6 @@ class 动作worker:
             pass
 
     # ---------------------------------------------------------------- 内部
-    def _服务(self):
-        """等 Rust 动作服务连过来；每条连接可多次请求（一行一答）。"""
-        while self._跑:
-            try:
-                try:
-                    连, _ = self._监听.accept()
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                threading.Thread(target=self._陪一条, args=(连,), daemon=True,
-                                 name="onebot-action-conn").start()
-            except Exception as e:                              # noqa: BLE001
-                if self._跑:
-                    日志控制.打("错误", "动作后端 accept 失败：%s" % e)
-
-    def _陪一条(self, 连):
-        try:
-            连.settimeout(None)
-            while self._跑:
-                行 = self._读行(连)
-                if 行 is None:
-                    break
-                self._答一行(连, 行)
-        except Exception as e:                                  # noqa: BLE001
-            日志控制.打("错误", "动作后端连接异常：%s" % e)
-        finally:
-            try:
-                连.close()
-            except Exception:                                  # noqa: BLE001
-                pass
-
     def _读行(self, 连):
         缓 = b""
         while b"\n" not in 缓:

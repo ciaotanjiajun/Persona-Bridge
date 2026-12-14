@@ -93,7 +93,7 @@ def 账号清单(配置根):
 
 def _读login库(路径):
     模块 = _解密器()
-    图 = open(路径, "rb").read()
+    with open(路径, "rb") as _f: 图 = _f.read()
     try:
         明文, _ = 模块.解整库(图, QQ口令)
     except Exception:  # noqa: BLE001 —— 口令/布局不对就是读不出，别装作读到了
@@ -235,7 +235,7 @@ def _现役或自带(pid):
 
 def _配置根(pid):
     try:
-        环境 = open("/proc/%d/environ" % pid, "rb").read().split(b"\0")
+        with open("/proc/%d/environ" % pid, "rb") as _f: 环境 = _f.read().split(b"\0")
     except OSError:
         return ""
     根 = ""
@@ -486,6 +486,12 @@ def 控制台():
         结果 = "❌ %s: %s" % (type(e).__name__, e)
     _弹("注入结果", 结果)
     return 0
+
+
+def _开(网址):
+    """用系统浏览器打开一个网址。"""
+    import webbrowser
+    webbrowser.open(网址)
 
 
 def _弹(标题, 正文):
@@ -2155,7 +2161,6 @@ def 网页(端口=0, 地址="", 开浏览器=True):
 
     这里只做转交，让老命令 `注入.py --网页` 还能用。
     """
-    import importlib.util
     import sys as _sys
     路 = os.path.join(层路径.连接根, "控制台", "服务.py")
     _spec = importlib.util.spec_from_file_location("连接控制台服务", 路)
@@ -2163,14 +2168,6 @@ def 网页(端口=0, 地址="", 开浏览器=True):
     _sys.modules["连接控制台服务"] = 模
     _spec.loader.exec_module(模)
     return 模.网页(端口, 地址, 开浏览器)
-
-def _开(网址):
-    try:
-        import webbrowser
-        webbrowser.open(网址)
-    except Exception:  # noqa: BLE001
-        print("[控制台] 自己开浏览器访问 %s" % 网址)
-
 
 # ---------------------------------------------------------------- 入口
 def main():

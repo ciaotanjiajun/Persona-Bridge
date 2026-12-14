@@ -1,8 +1,6 @@
 import tempfile
 import wave
 
-from .SilkDecoder import SilkDecoder
-from .SilkEncoder import SilkEncoder
 from ._pilk import *
 
 __title__ = 'pilk'

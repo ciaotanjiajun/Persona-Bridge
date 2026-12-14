@@ -877,7 +877,7 @@ def 点关注(页器, 想关注):
         前 = 再 or 前
     if not 前:
         return {"ok": False, "说明": "页面上没有「关注」按钮（不在用户主页/没登录/改版）"}
-    已 = bool(__import__("re").search(r"^(已关注|互相关注|回关)$", 前.get("文字") or ""))
+    已 = bool(re.search(r"^(已关注|互相关注|回关)$", 前.get("文字") or ""))
     if 已 == bool(想关注) and 已:
         return {"ok": True, "之前": 前.get("文字"), "说明": "本来就关注着，没动"}
     if not 想关注 and not 已:
@@ -910,7 +910,7 @@ def 点关注(页器, 想关注):
                 if "/commit/follow/user/" in u:
                     body = 页器.响应体(p.get("requestId") or "")
                     try:
-                        回执 = __import__("json").loads(body) if body else {"_空": True}
+                        回执 = json.loads(body) if body else {"_空": True}
                     except Exception:                             # noqa: BLE001
                         回执 = {"_解析失败": True}
         if 回执 is not None:
@@ -927,7 +927,7 @@ def 点关注(页器, 想关注):
         页器.等(10)
         刷后 = 读按钮() or {}
         刷后文字 = 刷后.get("文字", "")
-        落地 = (bool(__import__("re").search(r"^(已关注|互相关注|回关)$", 刷后文字)) == bool(想关注))
+        落地 = (bool(re.search(r"^(已关注|互相关注|回关)$", 刷后文字)) == bool(想关注))
         if not 落地:
             return {"ok": False, "之前": 前.get("文字"), "之后": 后文字, "刷新后": 刷后文字, "回执": 回执, "落地": False,
                     "说明": "接口回了 follow_status=%s、按钮也变了，但刷新后又回到「%s」——抖音收下没落地（静默风控）"
@@ -1009,7 +1009,7 @@ def 发视频弹幕(页器, 话):
     if 还在 and 钮:
         拟人点击(页器, 钮["x"], 钮["y"])
     要 = " ".join(str(话).split())
-    _JS读到 = r"""((t) => { const 框=document.querySelector('[data-弹用框="1"]'); return [...document.querySelectorAll('*')].some((e)=>{ if(e.childElementCount) return false; if(框&&(e===框||框.contains(e))) return false; return String(e.textContent||'').replace(/\s+/g,' ').trim()===t; }); })( DESCRIBE )""".replace("DESCRIBE", __import__("json").dumps(" ".join(str(话).split())))
+    _JS读到 = r"""((t) => { const 框=document.querySelector('[data-弹用框="1"]'); return [...document.querySelectorAll('*')].some((e)=>{ if(e.childElementCount) return false; if(框&&(e===框||框.contains(e))) return false; return String(e.textContent||'').replace(/\s+/g,' ').trim()===t; }); })( DESCRIBE )""".replace("DESCRIBE", json.dumps(" ".join(str(话).split())))
     读到 = False
     for _ in range(10):
         页器.等(1)
