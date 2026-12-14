@@ -34,6 +34,12 @@ def _图片元素(原, 段, 群号, 对方uid):
         raise ValueError("image 段缺 file")
     if 路.startswith("file://"):
         路 = 路[len("file://"):]
+    if 路.startswith("base64://"):
+        import base64 as _b64, tempfile, os
+        字节 = _b64.b64decode(路[len("base64://"):])
+        fd, 路 = tempfile.mkstemp(suffix=".png")
+        with os.fdopen(fd, "wb") as f:
+            f.write(字节)
     if 路.startswith(("http://", "https://")):
         import urllib.request, tempfile, os
         with urllib.request.urlopen(路, timeout=20) as r:

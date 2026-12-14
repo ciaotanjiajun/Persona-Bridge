@@ -184,10 +184,15 @@ def 取群成员列表(原, params):
     if not 群号:
         return _错(1400, "取群成员列表缺 group_id")
     包 = 造.构造群成员列表(群号, b"")
-    try:
-        r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
-    except RuntimeError as e:
-        return _错(1500, "群成员列表无应答：%s" % e)
+    r = None
+    for _试 in range(2):
+        try:
+            r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 20.0})
+            break
+        except RuntimeError as e:
+            if _试 == 0:
+                continue
+            return _错(1500, "群成员列表无应答：%s" % e)
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码"), "群成员被拒：%s" % r.get("文案"))
     自号 = int(原.调("取自己账号") or 0)
@@ -202,10 +207,15 @@ def 取群成员信息(原, params):
     if not 群号 or not user_id:
         return _错(1400, "取群成员信息缺 group_id 或 user_id")
     包 = 造.构造群成员列表(群号, b"")
-    try:
-        r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
-    except RuntimeError as e:
-        return _错(1500, "群成员列表无应答：%s" % e)
+    r = None
+    for _试 in range(2):
+        try:
+            r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 20.0})
+            break
+        except RuntimeError as e:
+            if _试 == 0:
+                continue
+            return _错(1500, "群成员列表无应答：%s" % e)
     if r.get("业务码", 0) != 0:
         return _错(r.get("业务码"), "群成员被拒：%s" % r.get("文案"))
     自号 = int(原.调("取自己账号") or 0)
