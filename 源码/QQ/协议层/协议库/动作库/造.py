@@ -922,3 +922,104 @@ def 组群文件扩展(文件名, 大小, md5, check_key, file_key, file_id, bus
     项 = 拼(字节段(100, 数据=业务), 字节段(200, 数据=文件项), 字节段(300, 数据=客户端),
             字节段(400, 数据=名), 字节段(500, 数据=主机))
     return 拼(字节段(100, 数据=项), 变长(200, 0))           # FileUploadExt{ entry:100, unknown200:200 }
+
+
+# ================================ 私聊文件构造器（照 NRM proto-defs media.ts / message.ts / action.ts）================
+# 链路：0xE37_1700 申请 → highway 95 → 0xE37_800 收尾 → PbSendMsg(trans0x211 + msgContent FileExtra)。
+# 字段号逐个照抄 NRM：upload-private-file-request.ts / finalize-offline-file.ts /
+# buildPrivateFileUploadExt / message.ts sendC2cFile / action.ts RoutingTrans0x211。
+
+
+def 构造私聊文件上传申请(自己uid, 对方uid, 名字, 大小, sha1, md5, 头md5):
+    """0xE37_1700（3639_1700）私聊文件上传申请（preflight）。
+
+    OidbPrivateFileUploadReq{ 1:1700, 19:upload{ 10:senderUid, 20:receiverUid,
+      30:fileSize, 40:fileName, 50:md510MCheckSum, 60:sha1CheckSum, 70:localPath,
+      110:md5CheckSum }, 101:businessId=3, 102:clientType=1, 200:flagSupportMediaPlatform=1 }。
+    md510MCheckSum = 前 10002432 字节（0x98A000）的 md5，不是 10^7（NRM #157 实测）。
+    回包 upload 块：10:retCode · 20:retMsg · 90:uuid · 110:boolFileExist · 100:uploadKey
+      · 200:fileAddon(fileHash) · 210:rtpMediaPlatformUploadAddress · 220:mediaPlatformUploadKey。
+    """
+    内 = 拼(字节段(10, 文本=自己uid), 字节段(20, 文本=对方uid),
+            含零变长(30, 大小), 字节段(40, 文本=名字),
+            字节段(50, 数据=头md5), 字节段(60, 数据=sha1),
+            字节段(70, 文本="/"), 字节段(110, 数据=md5))
+    体 = 拼(变长(1, 1700), 字节段(19, 数据=内),
+            变长(101, 3), 变长(102, 1), 变长(200, 1))
+    return 构造Oidb(3639, 1700, 体, 0)
+
+
+def 构造私聊文件收尾(自己uid, 对方uid, 文件id, 文件hash):
+    """0xE37_800（3639_800）c2c 离线文件收尾（finalize，highway 传完后调）。
+
+    OidbOfflineFileFinalizeReq{ 1:800, 10:body{ 10:senderUid, 20:receiverUid,
+      30:fileUuid, 40:fileHash }, 101:3, 102:1, 200:1 }。
+    回包 10{ 30:metadata{ 3:field3, 100:field100, 101:field101, 110:field110, 130:timestamp1 } }
+    —— metadata 组进 PbSendMsg 的 FileExtra.field6（下载路由，缺了部分收端客户端下载失败）。
+    """
+    内 = 拼(字节段(10, 文本=自己uid), 字节段(20, 文本=对方uid),
+            字节段(30, 文本=文件id), 字节段(40, 文本=文件hash))
+    体 = 拼(变长(1, 800), 字节段(10, 数据=内),
+            变长(101, 3), 变长(102, 1), 变长(200, 1))
+    return 构造Oidb(3639, 800, 体, 0)
+
+
+def 组私聊文件扩展(名字, 大小, md5, sha1, file_id, upload_key, 自己uin, 主机名, 端口):
+    """highway 私聊文件上传扩展（FileUploadExt，照 NRM buildPrivateFileUploadExt 逐字段对齐）。
+
+    与群文件版（组群文件扩展）的差别（NRM #157 真机实测）：
+      · busiBuff 只写 senderUin(#100) —— 不带 busId：带 102 会让大文件收尾失败
+        （上传被收下但永不落成可下载，收端看到文件但下载全挂）
+      · checkKey(#300) = sha1（群版是 check_key），md5S2(#400) = md5
+      · 外壳多 #1=100 / #2=1，尾 #200=1
+    """
+    业务 = 变长(100, 自己uin)                       # busiBuff{ senderUin }（0 值字段不上线）
+    文件项 = 拼(含零变长(100, 大小), 字节段(200, 数据=md5), 字节段(300, 数据=sha1),
+               字节段(400, 数据=md5), 字节段(600, 文本=file_id), 字节段(700, 数据=upload_key))
+    客户端 = 拼(变长(100, 3), 字节段(200, 文本="100"), 变长(300, 3),
+               字节段(400, 文本="1.1.1"), 变长(600, 4))
+    名 = 字节段(100, 文本=名字)
+    址 = 拼(变长(1, 1), 字节段(2, 文本=主机名))     # FileUploadUrl{ unknown:1, host:2 }
+    一台 = 拼(字节段(1, 数据=址), 变长(2, 端口))    # FileUploadHost{ url:1, port:2 }
+    主机 = 字节段(200, 数据=一台)                   # hosts repeated<200>
+    项 = 拼(字节段(100, 数据=业务), 字节段(200, 数据=文件项), 字节段(300, 数据=客户端),
+            字节段(400, 数据=名), 字节段(500, 数据=主机))
+    return 拼(变长(1, 100), 变长(2, 1), 字节段(100, 数据=项), 变长(200, 1))
+
+
+def 构造私聊文件消息(对方uid, 文件id, 名字, 大小, md5, 文件hash, 元数据, 自己uid,
+                 随机, 客户端序号, 时间戳):
+    """PbSendMsg（C2C 离线文件）—— 路由走 trans0x211，文件数据走 msgContent（FileExtra）。
+
+    与普通消息（构造请求多段）的三处差别（照 NRM message.ts sendC2cFile + action.ts）：
+      · routingHead 是 #15 trans0x211{ 2:ccCmd=4, 8:uid } —— 走常规 c2c 槽会被服务端拒
+      · contentHead 不写 c2cCmd（普通 C2C 写的 11 是 go-cqhttp 遗留值，文件消息必须是 0）
+      · 文件元数据在 messageBody.msgContent(#2) 的 FileExtra —— 不进 elems，
+        服务端不读 richText.notOnlineFile
+    元数据 = 0xE37_800 回包 metadata 的 dict（None = 收尾没跑 → 不带 field6）。
+    NotOnlineFile 的 fileType(#1)/dangerEvel(#50) 是 0 也必须上线（服务端入参校验查）。
+    """
+    路由 = 字节段(15, 数据=拼(变长(2, 4), 字节段(8, 文本=对方uid)))
+    内容头 = 变长(1, 1)                              # c2cCmd(#3) 不写 = 0
+    文件 = 拼(含零变长(1, 0),                        # fileType=0 也要上线
+              字节段(3, 文本=文件id), 字节段(4, 数据=md5), 字节段(5, 文本=名字),
+              含零变长(6, 大小), 变长(9, 1),           # subcmd=1
+              含零变长(50, 0),                        # dangerEvel=0 也要上线
+              变长(55, 时间戳 + 7 * 24 * 3600),        # expireTime = now + 7 天
+              字节段(57, 文本=文件hash))
+    附加 = 字节段(1, 数据=文件)                      # FileExtra{ file:1 }
+    if 元数据:
+        里 = 拼(变长(1, 元数据.get("field110") or 0),
+                字节段(4, 文本=文件id), 字节段(5, 文本=名字),
+                变长(6, 元数据.get("field3") or 0),
+                字节段(7, 数据=元数据.get("field101") or b""),
+                字节段(8, 数据=元数据.get("field100") or b""),
+                变长(9, 元数据.get("timestamp1") or 0),
+                字节段(14, 文本=文件hash),
+                字节段(15, 文本=自己uid), 字节段(16, 文本=对方uid))
+        附加 += 字节段(6, 数据=字节段(2, 数据=里))   # FileExtra{ field6: PrivateFileExtra{ field2 } }
+    消息体 = 字节段(2, 数据=附加)                    # messageBody{ msgContent:2 }
+    出 = 拼(字节段(1, 数据=路由), 字节段(2, 数据=内容头), 字节段(3, 数据=消息体),
+            变长(4, 客户端序号), 变长(5, 随机),
+            字节段(12, 数据=变长(1, 时间戳)))
+    return {"cmd": 命令名, "body_hex": _hex(出)}

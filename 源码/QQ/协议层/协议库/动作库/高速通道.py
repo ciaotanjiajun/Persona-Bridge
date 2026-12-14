@@ -506,10 +506,136 @@ def 图片OCR(原, params):
     return _好({"条目": 条们, "语言": 语言})
 
 
+私聊文件头限 = 10002432   # md510MCheckSum 算的是前 0x98A000 字节的 md5，不是 10^7（NRM #157 实测）
+
+
+def _私聊上传主机(上):
+    """私聊文件上传主机（照 NRM uploadPrivate 的选主机链，逐字段对齐）。
+
+    新服务器只填 rtpMediaPlatformUploadAddress(#210 首条)：取它的 inIP/inPort(#3/#4)
+    —— 内网地址，highway PUT 实际要连的就是它；IP 是小端打包 32 位（小端点分）。
+    旧服务器回退字符串字段：uploadIp(#60) → uploadDomain(#70) → uploadIpList(#130 首条)
+    → uploadHttpsDomain(#150，配 uploadHttpsPort #140) → uploadDns(#160)，端口 uploadPort(#80)。
+    """
+    条们 = 上.重复(210) or []
+    if 条们 and isinstance(条们[0], 树):
+        里 = 条们[0]
+        ip = 里.取varint(3) or 0
+        if ip:
+            return 小端点分(ip), (里.取varint(4) or 0)
+    主机 = 上.取string(60) or 上.取string(70) or ""
+    if not 主机:
+        for f in 上.全部字段():
+            if f.get("字段号") == 130 and f.get("类型") in ("bytes", "msg"):
+                try:
+                    主机 = bytes.fromhex(f.get("值") or "").decode("utf-8", "ignore")
+                except Exception:                                # noqa: BLE001
+                    主机 = ""
+                if 主机:
+                    break
+    if not 主机:
+        域 = 上.取string(150) or ""
+        if 域:
+            return 域, (上.取varint(140) or 0)
+        主机 = 上.取string(160) or ""
+    return 主机, (上.取varint(80) or 0)
+
+
 def 上传私聊文件(原, params):
-    """upload_private_file —— 私聊传文件（highway 71）。"""
-    # TODO 翻译缺口：私聊文件 highway 71 上传编排
-    return _错(1500, "未实现：上传私聊文件")
+    """upload_private_file —— 私聊传文件四步（照 NRM group-file.ts uploadPrivate + message.ts sendC2cFile）：
+
+    1. 0xE37_1700 申请（拿 uuid / uploadKey / 上传主机 / 秒传标记）
+    2. highway commandId=95 分片传字节（秒传命中则跳过）
+    3. 0xE37_800 收尾（拿下载路由 metadata，进消息的 FileExtra.field6）
+    4. PbSendMsg(trans0x211 + msgContent FileExtra) 把文件发成私聊消息
+
+    与群文件上传（上传群文件）的关键差别：highway 命令号 95（群是 71）、
+    扩展里 busiBuff 不带 busId、收尾在 0xE37_800（群是 0x6d9_4）、
+    文件消息走 trans0x211 路由（群文件走 0x6d9_4 publish，不走 PbSendMsg）。
+    """
+    路 = params.get("file") or params.get("path") or ""
+    用户号 = params.get("user_id")
+    if not 路 or 用户号 is None:
+        return _错(1400, "缺 user_id / file")
+    try:
+        数据 = _readfile(路)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1404, "本地找不到这个文件：%s" % e)
+    if not 数据:
+        return _错(1400, "文件是空的")
+    md5 = 算md5(数据)
+    sha1 = hashlib.sha1(数据).digest()
+    头md5 = 算md5(数据[:私聊文件头限])
+    名字 = params.get("name") or 路.replace("\\", "/").rsplit("/", 1)[-1]
+    大小 = len(数据)
+
+    自号 = int(原.调("取自己账号") or 0)
+    自己uid = 原.调("取uid", {"uin": 自号}) or ""
+    对方uid = 原.调("取uid", {"uin": 用户号}) or ""
+    if not 自己uid:
+        return _错(1500, "还不知道自己的 uid")
+    if not 对方uid:
+        return _错(1404, "还不知道对方 uid（先让 TA 发条消息）")
+
+    # ---- 第 1 步：0xE37_1700 申请 ----
+    包 = 造.构造私聊文件上传申请(自己uid, 对方uid, 名字, 大小, sha1, md5, 头md5)
+    r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 15.0, "裸": False})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "私聊文件申请被拒：%s" % r.get("文案"))
+    根 = 造.解包(r.get("正文_hex", ""))
+    上 = 根.取子(19)
+    if not 上:
+        return _错(1500, "私聊文件申请回包没有 upload 块")
+    申请码 = 上.取varint(10) or 0
+    if 申请码:
+        return _错(申请码, "私聊文件申请被拒：%s" % (上.取string(20) or ""))
+    文件id = 上.取string(90) or ""
+    if not 文件id:
+        return _错(1500, "私聊文件申请回包没有 uuid")
+    文件hash = 上.取string(200) or ""
+    已存在 = (上.取varint(110) or 0) != 0
+    upload_key = bytes.fromhex(上.取bytes_hex(220) or 上.取bytes_hex(100) or "")
+    主机, 端口 = _私聊上传主机(上)
+
+    # ---- 第 2 步：highway commandId=95 传字节（秒传命中则跳过）----
+    if not 已存在:
+        if not 主机 or not 端口:
+            return _错(1500, "私聊文件申请回包没有上传主机")
+        扩展 = 造.组私聊文件扩展(名字, 大小, md5, sha1, 文件id, upload_key, 自号, 主机, 端口)
+        ok, 结果 = 分片上传(原, 数据, 95, 扩展=扩展, 分块大小=1024 * 1024)
+        if not ok:
+            return _错(1500, "传私聊文件字节失败：%s" % 结果)
+
+    # ---- 第 3 步：0xE37_800 收尾（metadata 进 FileExtra.field6）----
+    包 = 造.构造私聊文件收尾(自己uid, 对方uid, 文件id, 文件hash)
+    r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 15.0, "裸": False})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码", 1), "私聊文件收尾被拒：%s" % r.get("文案"))
+    根 = 造.解包(r.get("正文_hex", ""))
+    里 = 根.取子(10)
+    元 = 里.取子(30) if 里 else None
+    if not 元:
+        return _错(1500, "私聊文件收尾回包没有 metadata")
+    元数据 = {"field3": 元.取varint(3) or 0,
+              "field100": bytes.fromhex(元.取bytes_hex(100) or ""),
+              "field101": bytes.fromhex(元.取bytes_hex(101) or ""),
+              "field110": 元.取varint(110) or 0,
+              "timestamp1": 元.取varint(130) or 0}
+
+    # ---- 第 4 步：PbSendMsg(trans0x211 + msgContent FileExtra) 发文件消息 ----
+    import random
+    now = int(time.time())
+    包 = 造.构造私聊文件消息(对方uid, 文件id, 名字, 大小, md5, 文件hash, 元数据, 自己uid,
+                        random.randint(1, 0x7FFFFFFF), random.randint(1, 0x7FFFFFFF), now)
+    # PbSendMsg 回包是 SendMessageResponse，不是 OidbBase —— 裸收整包自己解 result。
+    r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 15.0, "裸": True})
+    回执 = 造.解发送回包(bytes.fromhex(r.get("正文_hex", "") or ""))
+    if 回执.get("result", 0) != 0:
+        return _错(1500, "文件消息发送失败 result=%s %s" % (回执.get("result"), 回执.get("errMsg") or ""))
+    序号 = 回执.get("私聊序号") or 0
+    return _好({"file_id": 文件id, "file_hash": 文件hash,
+               "message_id": str(序号), "time": 回执.get("时间") or now,
+               "已存在": 已存在, "大小": 大小})
 
 
 def 闪传发文件(原, params):
