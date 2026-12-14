@@ -440,7 +440,10 @@ class 动作服务:
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(体)))
                 self.end_headers()
-                self.wfile.write(体)
+                try:
+                    self.wfile.write(体)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass    # 对面超时先挂了，回执写不进去——不是我们的错，别刷栈
 
             def _校验(self):
                 if not 端.token:
