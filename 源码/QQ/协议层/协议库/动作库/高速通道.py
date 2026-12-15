@@ -420,7 +420,7 @@ def 图片申请上传(原, params):
 
 
 def 私聊文件直链(原, params):
-    """get_private_file_url / oidb_get_private_file_url —— 0xe37_1200 私聊文件直链。"""
+    """get_private_file_url —— 0xe37_1200 私聊文件直链。"""
     文件id = (params.get("file_id") or params.get("file") or "").strip()
     哈希 = (params.get("file_hash") or params.get("hash") or "").strip()
     if not 文件id:
@@ -622,7 +622,7 @@ def 上传私聊文件(原, params):
 
 
 def 闪传发文件(原, params):
-    """send_group_flash / q_flash_group —— 闪传发文件（highway）。"""
+    """send_group_flash —— 闪传发文件（highway）。"""
     # TODO 翻译缺口：闪传文件 highway 上传编排
     return _错(1500, "未实现：闪传发文件")
 
@@ -674,10 +674,8 @@ def 裸解包(原, params):
     "q_raw_image_apply": 图片申请上传,
     "oidb_image_ocr": 图片OCR,
     "get_private_file_url": 私聊文件直链,
-    "oidb_get_private_file_url": 私聊文件直链,
     "upload_private_file": 上传私聊文件,
     "send_group_flash": 闪传发文件,
-    "q_flash_group": 闪传发文件,
 }
 
 

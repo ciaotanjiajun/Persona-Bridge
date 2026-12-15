@@ -105,7 +105,7 @@ def _表单(体):
 
 
 def 发说说(原, params):
-    """send_qzone_msg / post_qzone_feed —— 发布口 emotion_cgi_publish_v6。"""
+    """send_qzone_msg —— 发布口 emotion_cgi_publish_v6。"""
     内容 = (params.get("content") or params.get("text") or "").strip()
     if not 内容:
         return _错(1400, "说说内容不能为空")
@@ -248,7 +248,7 @@ def 改说说权限(原, params):
 
 
 def 说说列表(原, params):
-    """get_qzone_feed / get_qzone_feeds —— 列表口 emotion_cgi_msglist_v6。
+    """get_qzone_feed / get_qzone_msg_list —— 列表口 emotion_cgi_msglist_v6。
 
     照 NRM qzone.ts legacyMsgListRoute：**GET + 完整 URL 参数 + jsonp + 完整 cookie**。
     旧实现 POST form + 少参数 + 只 p_skey → 服务端判「请先登录空间」(-3000/-4001)。
@@ -484,7 +484,7 @@ def _gotrpc(原, service, method, 命令, 子, 参):
 
 
 def 取群相册(原, params):
-    """get_group_album_list / get_qun_album_list —— qun_list_album_v2。"""
+    """get_group_album_list —— qun_list_album_v2。"""
     群 = params.get("group_id") or 0
     if not 群:
         return _错(1400, "缺 group_id")
@@ -536,7 +536,6 @@ def 空友评论(原, params):
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
     "send_qzone_msg": 发说说,
-    "post_qzone_feed": 发说说,
     "delete_qzone_msg": 删说说,
     "like_qzone": 赞说说,
     "unlike_qzone": 赞说说,
@@ -546,7 +545,6 @@ def 空友评论(原, params):
     "get_qzone_feeds": 好友动态,
     "get_qzone_msg_list": 说说列表,
     "get_group_album_list": 取群相册,
-    "get_qun_album_list": 取群相册,
     "get_qzone_public_feeds": 取空友爱看,
     "set_qzone_public_like": 空友点赞,
     "comment_qzone_public_feed": 空友评论,

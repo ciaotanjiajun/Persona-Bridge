@@ -227,7 +227,7 @@ def 取密钥(库路径, token):
     地址, 令 = _账号端点()
     令牌 = token or 令
     请求 = urllib.request.Request(
-        地址 + "/q_raw_dbkey",
+        地址 + "/get_db_key",
         data=json.dumps({"db_path": 库路径}).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + (令牌 or "")})

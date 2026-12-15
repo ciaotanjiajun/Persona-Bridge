@@ -280,7 +280,7 @@ def 发图文ark(原, params):
 
 
 def 取ark推荐卡(原, params):
-    """send_ark_share / send_group_ark_share / share_group_ex —— 0x8b7_5 群 / 0x12b6_0 私聊。"""
+    """send_ark_share —— 0x8b7_5 群 / 0x12b6_0 私聊。"""
     群号 = params.get("group_id") or 0
     用户号 = params.get("user_id") or 0
     if not 群号 and not 用户号:
@@ -325,9 +325,6 @@ def 取ark推荐卡(原, params):
     "send_json_card": 发LightApp卡片,
     "send_tuwen_ark": 发图文ark,
     "send_ark_share": 取ark推荐卡,
-    "send_group_ark_share": 取ark推荐卡,
-    "share_group_ex": 取ark推荐卡,
-    # 保留旧 forward.py 的两个(闪传列表在 flash.py,这里不重复)
 }
 
 

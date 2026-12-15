@@ -676,10 +676,7 @@ def 群今日签到名单(原, params):
     "set_essence_msg": 设群精华,
     "delete_essence_msg": 撤群精华,
     "get_essence_msg_list": 群精华列表,
-    "q_essence_list": 群精华列表,
     "send_group_sign": 群签到,
-    "set_group_sign": 群签到,
-    "oidb_send_group_sign": 群签到,
     "get_group_shut_list": 群禁言名单,
     "get_group_system_msg": 群申请列表,
     "set_group_add_request": 群申请处理,
@@ -689,7 +686,6 @@ def 群今日签到名单(原, params):
     "oidb_fetch_group_ext_info": 群扩展信息,
     "set_group_portrait": 改群头像,
     "get_group_honor_info": 取群荣誉,
-    "oidb_get_group_honor_info": 取群荣誉,
     "get_group_signed_list": 群今日签到名单,
 }
 

@@ -26,7 +26,7 @@ def _线转字典(正文_hex):
 
 
 def 闪传列表(原, params):
-    """list_filesets / oidb_list_filesets —— ListFilesets 0x93d2_1。"""
+    """list_filesets —— ListFilesets 0x93d2_1。"""
     field1 = params.get("field1") or 3
     field2 = params.get("field2") or ""
     field3 = params.get("field3") or 10
@@ -44,7 +44,7 @@ def 闪传列表(原, params):
 
 
 def 闪传详情(原, params):
-    """get_fileset_detail / get_fileset_info / oidb_get_fileset_detail —— 0x93d3_1。"""
+    """get_fileset_info —— 0x93d3_1。"""
     uuid = params.get("fileset_uuid") or params.get("uuid") or ""
     if not uuid:
         return _错(1400, "闪传详情缺 fileset_uuid")
@@ -81,7 +81,7 @@ def _摊下载信息(正文_hex):
 
 
 def 文件集下载信息(原, params):
-    """get_download_url / get_flash_download_url / oidb_get_download_url —— 0x93d4_1。"""
+    """get_flash_download_url —— 0x93d4_1。"""
     uuid = params.get("fileset_uuid") or params.get("uuid") or ""
     if not uuid:
         return _错(1400, "文件集下载信息缺 fileset_uuid")
@@ -129,13 +129,8 @@ def 改闪传文件(原, params):
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
     "list_filesets": 闪传列表,
-    "oidb_list_filesets": 闪传列表,
-    "get_fileset_detail": 闪传详情,
     "get_fileset_info": 闪传详情,
-    "oidb_get_fileset_detail": 闪传详情,
-    "get_download_url": 文件集下载信息,
     "get_flash_download_url": 文件集下载信息,
-    "oidb_get_download_url": 文件集下载信息,
     "delete_flash_file": 删闪传文件,
     "rename_flash_file": 改闪传文件,
 }

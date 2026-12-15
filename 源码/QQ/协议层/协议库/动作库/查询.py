@@ -174,8 +174,7 @@ def 取群信息(原, params):
 
 
 # ---------------------------------------------------------------- 成员 / 缓存 / 历史 / 已读
-# 从 Rust actions/query.rs 翻来（渐进翻译：翻好的走 Python，没翻的走 Rust 兜底）。
-# 构造在 造.py，解树在 解树.py，只经 原语 发包/持久化（传输与状态留 Rust）。
+# 动作全在 Python；造包在 造.py，解树在 解树.py，只经 原语 发包/持久化（传输与状态留原语服务）。
 
 
 def 取群成员列表(原, params):
@@ -201,7 +200,7 @@ def 取群成员列表(原, params):
 
 
 def 取群成员信息(原, params):
-    """get_group_member_info：拉一遍成员列表再按 user_id 找（没快照，跟 Rust 兜底同款）。"""
+    """get_group_member_info：拉一遍成员列表再按 user_id 找（无单成员协议实现）。"""
     群号 = int(params.get("group_id") or 0)
     user_id = int(params.get("user_id") or 0)
     if not 群号 or not user_id:
@@ -227,7 +226,7 @@ def 取群成员信息(原, params):
 
 
 def 取本地消息缓存(原, params):
-    """get_msg_cache / get_local_msg_history：SQLite 秒回，不发包。
+    """get_msg_cache：SQLite 秒回，不发包。
 
     给 message_id 查单条；否则按 会话(群号/私聊+发送者) 拉最近 N 条。
     """
@@ -580,7 +579,7 @@ def 取库密钥(原, params):
 
 
 def 英翻中(原, params):
-    """translate_en2zh / en2zh —— 0x990_2。"""
+    """translate_en2zh —— 0x990_2。"""
     词们 = [w for w in (params.get("words") or []) if w]
     if not 词们 and (params.get("text") or ""):
         词们 = [params.get("text")]
@@ -607,7 +606,7 @@ def 在线设备(原, _params):
 
 
 def 取私聊历史(原, params):
-    """get_private_msg_history / get_friend_msg_history —— SsoGetRoamMsg（裸协议）。"""
+    """get_friend_msg_history —— SsoGetRoamMsg（裸协议）。"""
     号 = params.get("user_id") or 0
     if not 号:
         return _错(1400, "缺 user_id")
@@ -762,7 +761,7 @@ def 取群成员列表原始(原, params):
 
 
 def 取管理权限(原, params):
-    """get_group_admin_permissions / oidb_get_admin_permissions —— 0x9164_2。"""
+    """get_group_admin_permissions —— 0x9164_2。"""
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
@@ -857,38 +856,28 @@ def 存uid(原, params):
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
     "get_friend_list": 取好友列表,
-    "oidb_fetch_friend_list_page": 取好友列表,
     "get_group_list": 取群列表,
-    "oidb_fetch_group_list": 取群列表,
     "get_group_info": 取群信息,
     "get_group_member_list": 取群成员列表,
     "get_group_member_info": 取群成员信息,
     "get_msg_cache": 取本地消息缓存,
-    "get_local_msg_history": 取本地消息缓存,
     "get_uid_map": 取uid映射,
     "get_group_msg_history": 取群历史,
     "get_msg": 取单条消息,
     "mark_msg_as_read": 标记已读,
     "get_at_all_remain": 艾特全体剩余,
-    "get_group_at_all_remain": 艾特全体剩余,
-    "oidb_get_at_all_remain": 艾特全体剩余,
     "oidb_dump": 原始转储,
     "get_db_key": 取库密钥,
-    "q_raw_dbkey": 取库密钥,
     "translate_en2zh": 英翻中,
-    "en2zh": 英翻中,
     "get_online_clients": 在线设备,
-    "get_private_msg_history": 取私聊历史,
     "get_friend_msg_history": 取私聊历史,
     "oidb_fetch_download_rkeys": 下载rkey,
     "get_forward_msg": 取合并转发,
     "get_group_member_list_raw": 取群成员列表原始,
     "get_group_admin_permissions": 取管理权限,
-    "oidb_get_admin_permissions": 取管理权限,
     "oidb_fetch_robot_uin_ranges": 机器人号段,
     "oidb_fetch_ai_voice_list": AI语音列表,
     "oidb_fetch_ai_voice": AI语音合成,
-    "q_raw_forward": 取合并转发,
     "查uin": 查uin,
     "查uid": 查uid,
     "存uid": 存uid,

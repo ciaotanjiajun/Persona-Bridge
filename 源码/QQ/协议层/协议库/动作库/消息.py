@@ -158,7 +158,7 @@ def 发消息(原, params):
 
 
 def 撤回(原, params):
-    """delete_msg / recall_msg：群/私聊撤回。"""
+    """delete_msg：群/私聊撤回。"""
     消息id = params.get("message_id")
     # 消息id → (类型, 群号/对方, 序号) 的拆解依赖索引；这里留编排位，
     # 具体索引查表（持久层）接入后补。先给结构性回执。
@@ -180,7 +180,6 @@ def _错(码, 话):
     "send_private_msg": 发消息,
     "send_group_msg": 发消息,
     "delete_msg": 撤回,
-    "recall_msg": 撤回,
 }
 
 

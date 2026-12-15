@@ -284,13 +284,11 @@ def 加群请求列表(原, params):
     "delete_friend": 删好友,
     "clear_friend_remark": 清好友备注,
     "set_friend_add_request": 好友申请处理,
-    "handle_friend_request": 好友申请处理,
     "get_doubt_friends_add_request": 陌生申请列表,
     "set_doubt_friends_add_request": 陌生申请处理,
     "oidb_fetch_user_profile_by_uid": 按uid查资料,
     "oidb_get_stranger_status": 在线状态,
     "get_unidirectional_friend_list": 单向好友,
-    "oidb_get_unidirectional_friend_list": 单向好友,
     "get_friend_requests": 好友申请列表,
     "get_group_requests": 加群请求列表,
 }

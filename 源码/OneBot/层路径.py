@@ -241,11 +241,9 @@ def 账号目录(名):
 #   产物根 → 载荷层/dist/（成品 so + SHA256SUMS）；工具在 载荷层/tools/（注入器 锚探针 联调台）
 # 源码改完要重编，成品是编出来的 —— 两个变量指向不同目录，别混。
 载荷根 = os.path.join(载荷层, "源码层")
-产物根 = os.path.join(载荷层, "成品库")      # 成品 so 在 成品库/（目录中文化，旧注释写 dist）
-# 任务8 验证目标：自研 Rust 载荷（基址校验修复版，测试 36/36）。
-# 原 C 载荷 native/libqqhook.so 留作回退，不再作默认注入对象。
+产物根 = os.path.join(载荷层, "成品库")
 载荷so = os.path.join(产物根, "libqq_payload-final-1211.so")   # 成品库/libqq_payload-final-1211.so
-注入器 = os.path.join(载荷层, "工具库", "注入器")   # 工具库/注入器（目录中文化，旧注释写 tools）
+注入器 = os.path.join(载荷层, "工具库", "注入器")   # 工具库/注入器
 桥接引导 = os.path.join(载荷根, "桥接引导.js")
 本机绑定 = os.environ.get("QQHOOK_本机绑定") or os.path.join(宿主层, "本机绑定.json")
 包样本 = os.path.join(实验根, "包样本")

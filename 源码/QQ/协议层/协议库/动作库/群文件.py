@@ -109,7 +109,7 @@ def 群文件空间(原, params):
 
 
 def 群文件列表(原, params):
-    """get_group_files / get_group_files_by_folder / get_group_root_files —— 0x6d8_1。"""
+    """get_group_files_by_folder —— 0x6d8_1。"""
     群号 = params.get("group_id") or 0
     if not 群号:
         return _错(1400, "缺 group_id")
@@ -389,12 +389,8 @@ def 上传群文件(原, params):
 动作表 = {
     "get_group_file_count": 群文件数,
     "get_group_file_system_info": 群文件空间,
-    "get_group_files": 群文件列表,
     "get_group_files_by_folder": 群文件列表,
-    "get_group_root_files": 群文件列表,
-    "q_raw_files": 群文件列表,
     "get_group_file_url": 群文件链接,
-    "q_raw_file_url": 群文件链接,
     "delete_group_file": 删群文件,
     "rename_group_file": 改名群文件,
     "move_group_file": 移动群文件,
@@ -402,15 +398,10 @@ def 上传群文件(原, params):
     "delete_group_file_folder": 删群目录,
     "rename_group_file_folder": 目录改名,
     "get_group_share_link": 群分享链接,
-    "q_raw_share_link": 群分享链接,
     "get_group_tags": 群标签,
-    "q_raw_tags": 群标签,
     "get_group_todo_list": 群待办,
-    "q_raw_todo": 群待办,
     "publish_group_file": 发布群文件,
-    "oidb_publish_group_file": 发布群文件,
     "trans_group_file": 转存群文件,
-    "oidb_trans_group_file": 转存群文件,
     "upload_group_file": 上传群文件,
 }
 

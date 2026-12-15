@@ -223,27 +223,16 @@ def 设管理员细分权限(原, params):
 # ================================================================ 注册（OneBot 标准名）
 动作表 = {
     "set_group_member_permission": 设成员权限,
-    "oidb_set_member_permission": 设成员权限,
     "set_group_add_option": 设入群方式,
-    "oidb_set_add_option": 设入群方式,
     "set_new_member_history_visibility": 设新成员历史,
-    "oidb_set_new_member_history_visibility": 设新成员历史,
     "set_group_search": 设群搜索开关,
-    "oidb_set_group_search": 设群搜索开关,
     "add_group_tag": 加群分类标签,
-    "oidb_add_group_tag": 加群分类标签,
     "delete_group_tag": 删群分类标签,
-    "oidb_delete_group_tag": 删群分类标签,
     "set_group_admin_receive_verify": 设管理员接验证,
-    "oidb_set_group_admin_receive_verify": 设管理员接验证,
     "set_group_todo": 设群待办,
-    "oidb_set_group_todo": 设群待办,
     "complete_group_todo": 完成群待办,
-    "oidb_complete_group_todo": 完成群待办,
     "cancel_group_todo": 取消群待办,
-    "oidb_cancel_group_todo": 取消群待办,
     "set_group_admin_permissions": 设管理员细分权限,
-    "oidb_set_admin_permissions": 设管理员细分权限,
 }
 
 

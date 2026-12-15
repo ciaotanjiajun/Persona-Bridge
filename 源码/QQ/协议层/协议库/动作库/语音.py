@@ -40,7 +40,7 @@ def _本地音频路径(名):
 
 
 def 语音转码(原, params):
-    """decode_voice / voice_to_wav —— SILK → WAV（pilk）。"""
+    """decode_voice —— SILK → WAV（pilk）。"""
     路 = (params.get("path") or "").strip()
     if not 路:
         名 = params.get("file") or params.get("md5") or ""
@@ -60,7 +60,7 @@ def 语音转码(原, params):
 
 
 def _语音转文字(原, params):
-    """fetch_ptt_text / get_ptt_text / get_record_text —— pttTrans.Trans*。"""
+    """fetch_ptt_text —— pttTrans.Trans*。"""
     mid = params.get("message_id") or params.get("msg_id")
     if not mid:
         return _错(1400, "fetch_ptt_text 要 message_id")
@@ -126,10 +126,7 @@ def _语音转文字(原, params):
 # ================================================================ 注册
 动作表 = {
     "decode_voice": 语音转码,
-    "voice_to_wav": 语音转码,
     "fetch_ptt_text": _语音转文字,
-    "get_ptt_text": _语音转文字,
-    "get_record_text": _语音转文字,
 }
 
 

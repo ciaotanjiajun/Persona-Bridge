@@ -116,7 +116,7 @@ def 设表情回应(原, params):
 
 
 def 撤表情回应(原, params):
-    """delete_group_reaction / unset_group_reaction —— 0x9082_2。"""
+    """delete_group_reaction —— 0x9082_2。"""
     return _表情回应(原, params, 2, "撤表情回应")
 
 
@@ -130,7 +130,7 @@ def 设表情回应按开关(原, params):
 
 
 def 看表情回应者(原, params):
-    """fetch_emoji_like / get_emoji_likes —— 0x9083_1。"""
+    """get_msg_emoji_likes —— 0x9083_1。"""
     群号 = params.get("group_id") or 0
     序号 = params.get("message_seq") or params.get("sequence") or 0
     emoji_type = params.get("emoji_type") or 1
@@ -213,7 +213,7 @@ def 表情移动指令(原, params):
 
 
 def 表情移动到最前(原, params):
-    """move_custom_face / move_custom_face_to_front —— 0x902f_1 + 0x902e_1 两步。"""
+    """move_custom_face_to_front —— 0x902f_1 + 0x902e_1 两步。"""
     emoji_id = params.get("emoji_id") or ""
     emoji_list = params.get("emoji_list") or []
     if not emoji_id:
@@ -237,7 +237,7 @@ def 表情移动到最前(原, params):
 
 
 def 拉系统表情(原, params):
-    """fetch_sys_faces / search_sys_faces —— 0x9155 单个 / 0x9154 面板。"""
+    """fetch_sys_faces —— 0x9155 单个 / 0x9154 面板。"""
     模式 = params.get("mode") or "panel"
     if 模式 == "single":
         face_id = params.get("face_id") or ""
@@ -347,31 +347,19 @@ def _线转字典(正文_hex):
 
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
-    "get_favorite_stickers": 拉收藏表情列表,
     "fetch_custom_face_list": 拉收藏表情列表,
-    "oidb_fetch_custom_face_list": 拉收藏表情列表,
-    "delete_favorite_sticker": 删收藏表情,
     "delete_custom_face": 删收藏表情,
-    "oidb_delete_custom_face": 删收藏表情,
     "send_custom_face": 发收藏表情,
     "set_group_reaction": 设表情回应,
     "delete_group_reaction": 撤表情回应,
-    "unset_group_reaction": 撤表情回应,
     "set_msg_emoji_like": 设表情回应按开关,
-    "oidb_set_msg_emoji_like": 设表情回应按开关,
-    "fetch_emoji_like": 看表情回应者,
-    "get_emoji_likes": 看表情回应者,
     "get_msg_emoji_likes": 看表情回应者,
-    "oidb_get_emoji_likes": 看表情回应者,
     "fetch_reaction_summary": 表情回应汇总,
-    "oidb_fetch_reaction_summary": 表情回应汇总,
     "modify_custom_face": 改表情备注,
     "fetch_custom_face_detail": 拉表情备注,
     "order_custom_face": 表情移动指令,
-    "move_custom_face": 表情移动到最前,
     "move_custom_face_to_front": 表情移动到最前,
     "fetch_sys_faces": 拉系统表情,
-    "search_sys_faces": 拉系统表情,
     "fetch_face_entity": 查单个表情,
     "add_favorite_sticker": 加收藏表情,
 }

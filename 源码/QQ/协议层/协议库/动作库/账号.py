@@ -82,7 +82,7 @@ def 取自己资料(原, params):
 
 
 def 取版本信息(原, params):
-    """get_version_info。"""
+    """get_version_info / get_version。"""
     return _好({"app_name": "qq-protocol", "app_version": "py-actions",
                 "protocol_version": "v11", "app_full_name": "QQ 协议端（Python 动作层）"})
 
@@ -99,7 +99,7 @@ def 取cookie(原, params):
 
 
 def 取令牌(原, params):
-    """get_csrf_token / get_bkn：算 g_tk。"""
+    """get_csrf_token：算 g_tk。"""
     域名 = params.get("domain") or params.get("域名") or ""
     r = 原.调("换cookie罐", {"域名": 域名})
     罐 = r.get("罐") or {}
@@ -314,7 +314,7 @@ def 设输入状态(原, params):
 
 
 def 取陌生人资料(原, params):
-    """get_stranger_info / oidb_fetch_user_profile —— 0xfe1_2。"""
+    """get_stranger_info —— 0xfe1_2。"""
     uin = params.get("user_id") or 0
     if not uin:
         return _错(1400, "缺 user_id")
@@ -369,9 +369,7 @@ def _线转字典(原, 正文_hex):
     "get_version_info": 取版本信息,
     "get_version": 取版本信息,
     "get_cookies": 取cookie,
-    "get_cookies_str": 取cookie,
     "get_csrf_token": 取令牌,
-    "get_csrfToken": 取令牌,
     "get_credentials": 取凭据,
     "get_web_credentials": 取凭据,
     "set_self_longnick": 设个性签名,
@@ -387,7 +385,6 @@ def _线转字典(原, 正文_hex):
     "set_qq_avatar": 设头像,
     "set_input_status": 设输入状态,
     "get_stranger_info": 取陌生人资料,
-    "oidb_fetch_user_profile": 取陌生人资料,
 }
 
 
