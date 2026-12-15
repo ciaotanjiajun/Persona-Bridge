@@ -27,6 +27,7 @@ QHP1 帧 = 40 字节头（全小端） + cmd + msg + body：
 import os
 import socket
 import struct
+import threading
 
 MAGIC = 0x31504851
 帧头长 = 40
@@ -136,6 +137,7 @@ class 帧会话:
         self.运行时目录 = 运行时目录
         self.stream = None      # control.sock 发包
         self.recv流 = None      # recv.sock 收包/应答
+        self._发锁 = threading.Lock()   # 多线程同时 sendall 会把帧写花 → 载荷 control 队列卡死
 
     def _找socket(self, 后缀):
         try:
@@ -170,7 +172,8 @@ class 帧会话:
     def 发送(self, 帧):
         if self.stream is None:
             raise RuntimeError("未连接")
-        self.stream.sendall(帧.编码())
+        with self._发锁:
+            self.stream.sendall(帧.编码())
 
     def 接收(self, 用recv=True):
         """读一帧。用recv=True 读 recv 流（上行/应答）；False 读 control 流。"""

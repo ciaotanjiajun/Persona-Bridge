@@ -142,7 +142,8 @@ def 发消息(原, params):
         时间戳=int(time.time()),
     )
     body_hex = 包["body_hex"]
-    回 = 原.调("发包", {"cmd": 包["cmd"], "body_hex": body_hex, "超时": 15.0})
+    回 = 原.调("发包", {"cmd": 包["cmd"], "body_hex": body_hex, "超时": 15.0,
+                        "裸": True})
     # PbSendMsg 回包是 SendMessageResponse，不是 OidbBase —— 业务码没有，看 result 才准。
     # （原实现拿 解OidbBase 的 #3 timestamp 当业务码，timestamp≠0 就误判"被拒"，其实成功了）
     回执 = 造.解发送回包(bytes.fromhex(回.get("正文_hex", "") or ""))
