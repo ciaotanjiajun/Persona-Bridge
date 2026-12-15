@@ -51,7 +51,7 @@ import 层路径    # noqa: E402
 
 # 账号在 数据/账号/<平台>/<账号>/ —— 平铺，一个号一个目录。
 # 「这个号是谁的」不归这里管：那是机器人侧的 机器/数据/<人格>/网络配置.yaml。
-def _账号目录(uin, 新建=False, 平台="QQ"):
+def _账号目录(uin, 新建=False, 平台=""):
     """找账号目录（按目录名 = uin/标签）。新建=True 时不存在就建 账号/<平台>/<uin>。"""
     uin = str(uin or "")
     if not uin:
@@ -59,7 +59,10 @@ def _账号目录(uin, 新建=False, 平台="QQ"):
     目 = 层路径.账号目录(uin)
     if 目:
         return 目
-    目 = os.path.join(层路径.账号根, str(平台 or "QQ"), uin)
+    名 = str(平台 or "").strip()
+    if not 名:
+        raise RuntimeError("账号 %s 还没有目录，也不知道平台" % uin)
+    目 = os.path.join(层路径.账号根, 名, uin)
     if 新建:
         os.makedirs(目, exist_ok=True)
     return 目
@@ -337,14 +340,14 @@ def 写模板账号(目录, 平台, uin, 端口, 投递="off", token="", 昵称=
     return 路
 
 
-def 账号项(uin, 平台="QQ"):
+def 账号项(uin, 平台=""):
     目 = _账号目录(uin, 新建=True, 平台=平台)
     单 = os.path.join(目, "账号信息.yaml")
     return (目, 读平铺(单)) if os.path.isfile(单) else (目, {})
 
 
 def 记账号(账号, 运行时):
-    目, 值 = 账号项(账号["uin"])
+    目, 值 = 账号项(账号["uin"], 平台="QQ")
     值 = dict(值)
     值.update({"标签": 值.get("标签") or 账号["uin"],
                "uin": 账号["uin"],
@@ -392,7 +395,7 @@ def 起协议(uin, 值):
     单元的选择交给 协议端单元()：主单元的 drop-in 里写死了某个号，别的号走 @实例，
     否则新人格下的号一注入就会把主单元那个号踢下线（2026-11-22 多号之前只有一号，看不出来）。
     """
-    单元 = 协议端单元(uin)
+    单元 = 协议端单元(uin, 值)
     完成 = subprocess.run(["systemctl", "--user", "restart", 单元],
                           capture_output=True, text=True, timeout=90)
     if 完成.returncode == 0:
@@ -449,7 +452,7 @@ def 处理一个(进程):
         行.append(起协议(账号["uin"], 值))
     else:
         行.append("配置里关了「注入后起协议端」| 协议端你自己起：\n"
-                  "systemctl --user start %s" % 协议端单元(账号["uin"]))
+                  "systemctl --user start %s" % 协议端单元(账号["uin"], 值))
     return "\n".join(行)
 
 
@@ -607,6 +610,7 @@ def 列清单():
             continue                      # 还没登录 / 认不出，不算"能注入"
         白名单 = 自动注入白名单()
         表.append({
+            "平台": "QQ",
             "pid": 进程["pid"],
             "账号": 账号["uin"],
             "自动注入": str(账号["uin"]) in 白名单,
@@ -823,11 +827,12 @@ def _该号单元们(uin, 值=None):
     """
     if not isinstance(值, dict):
         值 = 账号项(uin)[1] or {}
-    平台 = _值平台(值) or _账号平台(uin) or "QQ"
+    平台 = _值平台(值) or _账号平台(uin)
+    if 平台 not in 层路径.平台们:
+        raise RuntimeError("账号 %s 认不出平台：%r" % (uin, 平台))
     if 平台 != "QQ":
         return [层路径.协议端单元(平台, uin)]
-    单元 = 协议端单元(uin, 值) or ""
-    return [单元] if 单元 else []
+    return [协议端单元(uin, 值, 平台="QQ")]
 
 
 def 停协议端(uin):
@@ -1063,15 +1068,13 @@ def _值平台(值, 缺=""):
 def _账号平台(uin):
     """这个号属于哪个平台 —— 按目录名反查（配置永远在目录里，索引只是副产物）。
 
-    以前全按 QQ 办：读配置只认 QQ 那四个键，重启协议端也只认 persona-bridge-qq。
-    接上哔哩哔哩之后这么干会去 restart 一个根本不存在的单元，
-    所以平台得从账号目录本身读出来，别默认。
+    认不出就返回空串，不默认 QQ。
     """
     名 = str(uin or "").strip()
     for 软, 号, _目 in 层路径.账号们():
         if 号 == 名:
             return 软
-    return "QQ"
+    return ""
 
 
 def 账号配置键们(uin):
@@ -1213,7 +1216,7 @@ def 重写索引():
     return 段
 
 
-def _空闲端口(平台="QQ", 起=0):
+def _空闲端口(平台, 起=0):
     """给新号挑端口：先避开我们自己账号里已写的，再看本机真有没有人在听。
 
     口按平台分段（见 层路径.端口段表）：QQ 从 3000、哔哩哔哩从 4000 起，
@@ -1234,7 +1237,7 @@ def _空闲端口(平台="QQ", 起=0):
                        % (起, 起 + 层路径.段宽 - 1))
 
 
-def 建账号(uin, 平台="QQ", 投递="off"):
+def 建账号(uin, 平台, 投递="off"):
     """登记一个号：数据/账号/<平台>/<uin>/账号信息.yaml（端口自动挑一个空的）。
 
     以前号只能"登录之后被认出来"；现在可以先登记 uin —— **索引先有号**，
@@ -1242,7 +1245,9 @@ def 建账号(uin, 平台="QQ", 投递="off"):
     不接收「人格」：连接层不认识人格，谁用这个号由机器人那边配。
     """
     uin = str(uin or "").strip()
-    平台 = str(平台 or "QQ").strip() or "QQ"
+    平台 = str(平台 or "").strip()
+    if 平台 not in 层路径.平台们:
+        raise RuntimeError("平台要填：%s" % "、".join(层路径.平台们))
     if not uin.isdigit():
         raise RuntimeError("账号 id 就是号本身，得是纯数字：%r" % uin)
     已 = 层路径.账号目录(uin)
@@ -1742,7 +1747,7 @@ def 清一格(动作, 参):
     raise RuntimeError("不认识的清理动作：%s" % 动作)
 
 
-def 协议端单元(uin, 值=None, 平台="QQ"):
+def 协议端单元(uin, 值=None, 平台=""):
     """这个号该由哪个 unit 管 —— 有了人格/多号之后，不能再一律用主单元。
 
     判据只有一条：**主单元现在跑的是哪个号**。
@@ -1753,14 +1758,14 @@ def 协议端单元(uin, 值=None, 平台="QQ"):
     「主单元跑的是哪个号」看主单元 Environment 里的 QQ_ACCOUNT=<uin>。
     """
     uin = str(uin or "").strip()
-    # 账号配置里写了平台就用它 —— 一多半调用方是「有值就顺手传进来」(协议端单元(uin, 值))，
-    # 不传 平台 就等于默认 QQ：B 站的号会被算成 persona-bridge-qq@<uin>（一个不存在的单元）
-    if isinstance(值, dict):
-        平台 = _值平台(值) or str(平台 or "QQ").strip() or "QQ"
+    名 = _值平台(值) if isinstance(值, dict) else ""
+    名 = 名 or str(平台 or "").strip() or _账号平台(uin)
+    if 名 not in 层路径.平台们:
+        raise RuntimeError("账号 %s 认不出平台：%r" % (uin, 名))
     # 不是 QQ 的平台：单元名在 层路径.协议端单元模板 里查，QQ 那套"主单元"的判断与它无关
     # （哔哩哔哩没有注入、没有主单元，一个号就是一个 @实例）
-    if str(平台 or "QQ").strip() != "QQ":
-        return 层路径.协议端单元(平台, uin) or ""
+    if 名 != "QQ":
+        return 层路径.协议端单元(名, uin) or ""
     if not uin:
         return "persona-bridge-qq"
     完 = subprocess.run(["systemctl", "--user", "show", "persona-bridge-qq",
@@ -1953,14 +1958,14 @@ def 进程动作(动作, 参):
     pid = str(参.get("pid") or "")
     if 参.get("服务"):
         return 服务动作(参.get("服务"), 动作)
-    if 动作 in ("启动", "停止", "重启", "start", "stop", "restart"):
-        英 = {"启动": "start", "停止": "stop", "重启": "restart"}.get(动作, 动作)
+    if 动作 in ("启动", "停止", "重启"):
+        英 = {"启动": "start", "停止": "stop", "重启": "restart"}[动作]
         if 英 == "stop":
             return 停协议端(uin)
         值 = 账号项(uin)[1] or {}
         # 单元按这个号自己的平台算：以前一律 persona-bridge-qq@<uin>，
         # B 站那个号按下去只会 systemctl 一个不存在的单元，然后报"启动失败"
-        单元 = 协议端单元(uin, 值) or 协议端单元(uin)
+        单元 = 协议端单元(uin, 值)
         完 = subprocess.run(["systemctl", "--user", 英, 单元],
                             capture_output=True, text=True, timeout=90)
         if 完.returncode != 0:

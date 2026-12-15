@@ -97,7 +97,7 @@ class PanelApi {
   static Future<Map<String, dynamic>> build() => get('/api/build');
   static Future<Map<String, dynamic>> visit() => get('/api/访问');
   static Future<Map<String, dynamic>> newAccount(String uin, String platform, String deliver) =>
-      post('/api/new-role', {'账号': uin, '平台': platform, '投递': deliver});
+      post('/api/new-account', {'账号': [uin], '平台': platform, '投递': deliver});
 
   static Future<Map<String, dynamic>> logs({
     String src = '协议端',

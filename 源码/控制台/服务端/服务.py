@@ -118,18 +118,12 @@ _调协议端 = QQ能力._调协议端
 # 这些模块 `import 签名` 之类（同目录），所以先把它那个协议层目录塞进 sys.path。
 平台登录 = {}
 for _平台 in 层路径.平台们:
-    # 登录.py 真实位置：连接/<平台>/协议层/协议库/登录.py（抖音/哔哩哔哩都是这个深一层的结构）。
-    # 旧的只拼到 协议层/登录.py，少一层 `协议/` —— 报「没有登录能力（登录.py 不存在）」。
-    # 两个位置都探，先深后浅；导入时把它自己那个目录塞进 sys.path（同目录 import 签名/私信）。
-    _目录 = None
-    for _相 in (("协议层", "协议库"), ("协议层",)):
-        _候 = os.path.join(层路径.连接(_平台), *_相)
-        if os.path.isfile(os.path.join(_候, "登录.py")):
-            _目录 = _候
-            break
-    if not _目录:
-        continue
+    # 登录.py 真实位置：连接/<平台>/协议层/协议库/登录.py。
+    # 导入时把它自己那个目录塞进 sys.path（同目录 import 签名/私信）。
+    _目录 = os.path.join(层路径.连接(_平台), "协议层", "协议库")
     _路 = os.path.join(_目录, "登录.py")
+    if not os.path.isfile(_路):
+        continue
     if _目录 not in sys.path:
         sys.path.insert(0, _目录)
     _名 = "登录_%s" % _平台
@@ -149,16 +143,11 @@ for _平台 in 层路径.平台们:
 # 而 gRPC 认的是 token。两套身份并存，谁也不替代谁，所以是两个文件、两个入口。
 平台平板登录 = {}
 for _平台 in 层路径.平台们:
-    # 同 登录.py：真实位置在 协议层/协议库/（哔哩哔哩），先深后浅探。
-    _目录 = None
-    for _相 in (("协议层", "协议库"), ("协议层",)):
-        _候 = os.path.join(层路径.连接(_平台), *_相)
-        if os.path.isfile(os.path.join(_候, "平板登录.py")):
-            _目录 = _候
-            break
-    if not _目录:
-        continue
+    # 同 登录.py：真实位置在 协议层/协议库/。
+    _目录 = os.path.join(层路径.连接(_平台), "协议层", "协议库")
     _路 = os.path.join(_目录, "平板登录.py")
+    if not os.path.isfile(_路):
+        continue
     if _目录 not in sys.path:
         sys.path.insert(0, _目录)
     _名 = "平板登录_%s" % _平台
@@ -274,16 +263,8 @@ _扫码等秒 = 300
 
 
 def _扫码脚本(平台="抖音"):
-    """扫码登录.py 的真实位置。抖音的目录比 QQ/B 站深一层：协议层/协议库/扫码登录.py，
-    旧的只拼到 协议层/扫码登录.py 少了一层 —— 报「找不到 连接/抖音/协议层/扫码登录.py」。
-    两个位置都探，先深后浅，免得哪个平台挪了目录又找不到。"""
-    根 = 层路径.连接(平台)
-    for 相对 in (("协议层", "协议库", "扫码登录.py"), ("协议层", "扫码登录.py")):
-        候选 = os.path.join(根, *相对)
-        if os.path.isfile(候选):
-            return 候选
-    # 都没有：返回深的那个（让调用方的「找不到」报出正确路径）
-    return os.path.join(根, "协议层", "协议库", "扫码登录.py")
+    """扫码登录.py 的真实位置：协议层/协议库/扫码登录.py。"""
+    return os.path.join(层路径.连接(平台), "协议层", "协议库", "扫码登录.py")
 
 
 def _扫码记(任务, **改):
@@ -307,7 +288,7 @@ def _抖音开扫(等秒=None):
     等秒 = int(等秒 or _扫码等秒)
     脚本 = _扫码脚本()
     if not os.path.isfile(脚本):
-        raise RuntimeError("找不到 连接/抖音/协议层/扫码登录.py")
+        raise RuntimeError("找不到 连接/抖音/协议层/协议库/扫码登录.py")
     with _扫码锁:
         for 旧号, 旧 in _扫码任务.items():
             if 旧.get("状态") == "等待":
@@ -460,7 +441,7 @@ def _抖音落盘(uin, 等=300):
     """
     脚本 = _扫码脚本("抖音")
     if not os.path.isfile(脚本):
-        return False, "找不到 连接/抖音/协议层/扫码登录.py"
+        return False, "找不到 连接/抖音/协议层/协议库/扫码登录.py"
     try:
         完 = subprocess.run([sys.executable, 脚本, "--账号", str(uin), "--只读"],
                             capture_output=True, timeout=等)
@@ -810,33 +791,6 @@ def 网页(端口=0, 地址="", 开浏览器=True):
             # assets/* / canvaskit/* … 统一走这条，路径必须落在构建根里（防穿目录）。
             if self._发Flutter静态(路) is not None:
                 return
-            if 路.startswith("/assets/"):
-                # 老控制台的组件与字体：@material/web 用 esbuild 打成的单文件（控制台要
-                # 「标准组件」，但不想给这一页上构建链 —— 于是打包产物直接当静态资源发）。
-                # 只认白名单里这几个名字，绝不用 路 拼路径（防穿目录）。
-                表 = {
-                    "material.js": ("text/javascript; charset=utf-8", "material.js"),
-                    "material-symbols-rounded.woff2": ("font/woff2",
-                                                       "material-symbols-rounded.woff2"),
-                    # 控制台自己的标识（抽屉头那颗 hub 的同一张图）：浏览器标签、
-                    # 桌面/项目目录里的快捷方式都用它，省得图标对不上。
-                    "logo.svg": ("image/svg+xml", "logo.svg"),
-                }
-                名 = 路[len("/assets/"):]
-                if 名 in 表:
-                    类型, 文件名 = 表[名]
-                    try:
-                        with open(os.path.join(层路径.控制台根, "资源库", 文件名), "rb") as f:
-                            原 = f.read()
-                    except OSError:
-                        return self.send_error(404)
-                    self.send_response(200)
-                    self.send_header("Content-Type", 类型)
-                    self.send_header("Cache-Control", "no-store, must-revalidate")
-                    self.send_header("Content-Length", str(len(原)))
-                    self.end_headers()
-                    return self._写(原)
-                return self.send_error(404)
             if 路 == "/api/configs":
                 return self._回(json.dumps({"accounts": 全部账号配置()}, ensure_ascii=False))
             if 路 == "/api/config":
@@ -1060,8 +1014,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                 import urllib.parse as _up
                 参 = dict(_up.parse_qsl(self.path.split("?", 1)[1], keep_blank_values=True)) if "?" in self.path else {}
                 return self._回(json.dumps(两端状态.同步包(参.get("自")), ensure_ascii=False))
-            if 路 in ("/api/links", "/api/roles"):
-                # /api/roles 是老名字，留着给旧脚本；返回的已经不是「人格」了。
+            if 路 == "/api/links":
                 return self._回(json.dumps({"links": 补来源(连接视图()),
                                             "来源们": list(来源表.全部),
                                             "账号根": 层路径.账号根,
@@ -1076,10 +1029,6 @@ def 网页(端口=0, 地址="", 开浏览器=True):
             if 路 == "/api/accounts":
                 清单 = 列清单()
                 最新 = 读控制台配置()
-                # 控制台是「连接级」的：把「这个号来自哪个平台」摆在每条上，
-                # 前端才能把它塞进 平台 → 账号 那一格，而不是另起一张表。
-                for 条 in 清单:
-                    条.setdefault("平台", "QQ")
                 return self._回(json.dumps({
                     "accounts": 清单,
                     "ports": {k: v for k, v in 协议端在听().items() if v},
@@ -1314,7 +1263,8 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                                                  % (type(e).__name__, e)}, ensure_ascii=False))
                 输出 = "已写回 %s" % 账号配置路径(uin)
                 if 参.get("重启"):
-                    单元 = 协议端单元(uin, 值=新, 平台=新.get("平台") or "QQ")
+                    平台 = 新["平台"]
+                    单元 = 协议端单元(uin, 值=新, 平台=平台)
                     完 = subprocess.run(["systemctl", "--user", "restart", 单元],
                                         capture_output=True, text=True, timeout=90)
                     输出 += "\n" + ("已重启 %s" % 单元 if 完.returncode == 0
@@ -1322,7 +1272,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                     # 登录态类平台（哔哩哔哩）：重启完把单元日志尾巴带回来 ——
                     # 换了 cookie 到底成没成，看的就是「身份：昵称（uid）」还是
                     # 「cookie 可能失效：nav 没返回 uid」，别让人再自己去翻日志。
-                    if 层路径.段键们(新.get("平台") or "QQ"):
+                    if 层路径.段键们(平台):
                         time.sleep(1.5)
                         行 = QQ能力._读服务(单元 + ".service", 12)
                         输出 += "\n—— %s 最近的日志 ——\n%s" % (单元, "\n".join(行) or "（读不到）")
@@ -1360,10 +1310,9 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                                               "systemctl --user restart persona-bridge-panel)"
                                               if ("监听端口" in 值 or "监听地址" in 值) else "")},
                                             ensure_ascii=False))
-            if self.path.split("?")[0] in ("/api/new-account", "/api/new-role"):
+            if self.path.split("?")[0] == "/api/new-account":
                 # 加号：填 uin 就行。索引先有号，QQ 什么时候登进来都行。
                 # **建人格不在这儿**：人格是机器人那边的东西（:8100「人格设定」）。
-                # 老名字 /api/new-role 收下但只建号，不建人格 —— 免得旧脚本静默走老路。
                 长 = int(self.headers.get("Content-Length") or 0)
                 try:
                     参 = _json.loads(self.rfile.read(长).decode("utf-8") or "{}")
@@ -1371,8 +1320,10 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                     return self._回(_json.dumps({"ok": False, "message": "请求体要 JSON"},
                                                 ensure_ascii=False))
                 try:
-                    号们 = _号们(参.get("账号") or 参.get("uin"))
-                    平台 = str(参.get("平台") or "QQ").strip() or "QQ"
+                    号们 = _号们(参.get("账号"))
+                    平台 = str(参.get("平台") or "").strip()
+                    if 平台 not in 层路径.平台们:
+                        raise RuntimeError("平台要填：%s" % "、".join(层路径.平台们))
                     if not 号们:
                         raise RuntimeError("要填至少一个号（纯数字）—— 号本身就是 uin")
                     结果 = []
