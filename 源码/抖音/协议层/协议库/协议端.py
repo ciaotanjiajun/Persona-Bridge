@@ -759,8 +759,8 @@ class 协议端(OneBot端, 轮询骨架):
 
         # 机器人照 QQ 的习惯会先亮「正在输入」、发表情回应；这里当成功收下什么也不做，
         # 不然每轮对话都刷一条「动作失败」，真出问题反而看不见。
-        if action in ("set_input_status", "send_poke", "set_self_longnick",
-                      "mark_msg_as_read"):
+        if action in ("set_input_status", "group_poke", "friend_poke",
+                      "set_self_longnick", "mark_msg_as_read"):
             return {"status": "ok", "retcode": 0, "data": None}
 
         if action in ("delete_msg", "recall_msg"):

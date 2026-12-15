@@ -130,7 +130,7 @@ class WS服务端:
 
     def 启动(self):
         if not _WS_OK:
-            日志控制.打("警告", "websockets 库未安装，WS 服务端不可用（pip install websockets）")
+            日志控制.打("常规", "websockets 库未安装，WS 服务端不可用（pip install websockets）")
             return
         self._环 = asyncio.new_event_loop()
         总线.绑定环(self._环)
@@ -287,7 +287,7 @@ class WS客户端:
 
     def 启动(self):
         if not _WS_OK:
-            日志控制.打("警告", "websockets 库未安装，WS 客户端不可用")
+            日志控制.打("常规", "websockets 库未安装，WS 客户端不可用")
             return
         self._环 = asyncio.new_event_loop()
         self._线程 = threading.Thread(target=self._跑环, daemon=True, name="ws-client")

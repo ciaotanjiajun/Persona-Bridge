@@ -29,10 +29,6 @@ import 层路径  # noqa: E402
 
 全部级别 = ("静默", "错误", "常规", "详细", "追踪")
 数值 = {"静默": 0, "错误": 1, "常规": 2, "详细": 3, "追踪": 4}
-英文 = {"静默": "off", "错误": "error", "常规": "info", "详细": "debug", "追踪": "trace"}
-别名 = {v: k for k, v in 英文.items()}
-别名.update({v: v for v in 全部级别})
-别名.update({"0": "静默", "1": "错误", "2": "常规", "3": "详细", "4": "追踪"})
 默认 = "常规"
 
 说明 = {
@@ -55,9 +51,9 @@ _强制 = {"级别": None}    # 命令行 --日志级别 临时压过文件，�
 
 
 def 规整(名):
-    """把控制台/命令行/文件里写的各种写法折成一个档位名，认不出就是 None。"""
+    """控制台/命令行/文件里只认规范档位名，其余一律当不存在。"""
     文 = str(名 or "").strip().strip("\"'「」")
-    return 别名.get(文) or 别名.get(文.lower())
+    return 文 if 文 in 全部级别 else None
 
 
 def 路径(uin):
@@ -82,7 +78,7 @@ def _读盘(号):
     try:
         with open(路径(号), encoding="utf-8") as f:
             文 = f.read()
-    except OSError:
+    except FileNotFoundError:
         return 默认
     for 行 in 文.splitlines():
         行 = 行.strip()
@@ -90,12 +86,16 @@ def _读盘(号):
             continue
         键, 值 = 行.split(":", 1)
         if 键.strip() == "级别":
-            return 规整(值) or 默认
+            名 = 规整(值)
+            if not 名:
+                raise ValueError("日志级别.yaml 里的档位不认识：%r（只有 %s）"
+                                 % (值.strip(), " / ".join(全部级别)))
+            return 名
     return 默认
 
 
 def 级别(uin=None):
-    """这个号现在的档位。文件不在/写坏了 → 常规，绝不因为日志配置把人挡住。"""
+    """这个号现在的档位；文件不在用默认，档位写坏了直接报错。"""
     if _强制["级别"]:
         return _强制["级别"]
     号 = _号(uin)
@@ -110,7 +110,13 @@ def 级别(uin=None):
 
 def 强制(名=""):
     """命令行临时压一个档位「不改文件」：None/空 就是取消压制。"""
-    _强制["级别"] = 规整(名) if 名 else None
+    if not 名:
+        _强制["级别"] = None
+        return 级别()
+    正 = 规整(名)
+    if not 正:
+        raise ValueError("没有这个档位：%r（只有 %s）" % (名, " / ".join(全部级别)))
+    _强制["级别"] = 正
     return 级别()
 
 
@@ -136,7 +142,7 @@ def 写(uin, 名):
 
 def 要(级, uin=None):
     """这条日志该不该打。"""
-    return 数值.get(级, 2) <= 数值.get(级别(uin), 2)
+    return 数值[级] <= 数值[级别(uin)]
 
 
 def 打(级, 文本, uin=None):

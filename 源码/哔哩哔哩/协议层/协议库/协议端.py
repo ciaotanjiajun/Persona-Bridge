@@ -371,7 +371,7 @@ class 协议端(OneBot端, 轮询骨架):
                     self._存索引()
                     return 键, "卡片"
             except Exception as e:                          # noqa: BLE001
-                日志控制.打("警告", "分享视频：App 名片没发出去（%s），退封面图" % e)
+                日志控制.打("常规", "分享视频：App 名片没发出去（%s），退封面图" % e)
         return self._发封面加文案(对方, 对象, 是群), "封面图+文案"
 
     def _发封面加文案(self, 对方, 对象, 是群=False):
@@ -444,7 +444,7 @@ class 协议端(OneBot端, 轮询骨架):
             # 而本机要 cookie 的地方都是直接读账号信息.yaml。csrf 是短命值，可以给。
             return {"status": "ok", "retcode": 0, "data": {"token": self._csrf()}}
 
-        if action in ("set_input_status", "send_poke", "set_self_longnick"):
+        if action in ("set_input_status", "group_poke", "friend_poke", "set_self_longnick"):
             # B 站私信没有「正在输入」、没有戳一戳、没有长昵称。
             # 机器人那边是照 QQ 的习惯调的（发消息前先亮「正在输入…」），
             # 这里**当成功收下、什么也不做**：不然每一轮对话都刷一条「动作失败」，
@@ -887,7 +887,7 @@ class 协议端(OneBot端, 轮询骨架):
             with open(单, encoding="utf-8") as f:
                 行们 = f.read().splitlines()
         except OSError as e:
-            日志控制.打("警告", "cookie 写回：读不到 %s（%s）" % (单, e))
+            日志控制.打("常规", "cookie 写回：读不到 %s（%s）" % (单, e))
             return
         出 = []
         在cookie段 = False
@@ -920,7 +920,7 @@ class 协议端(OneBot端, 轮询骨架):
             os.replace(临时, 单)
             日志控制.打("常规", "cookie 已写回 账号信息.yaml（%s）" % "、".join(要写的))
         except OSError as e:
-            日志控制.打("警告", "cookie 写回失败：%s" % e)
+            日志控制.打("常规", "cookie 写回失败：%s" % e)
 
     def _回写昵称(self, 昵称):
         """把「我是谁」的昵称写回 账号信息.yaml 的 `昵称:` 那一行。
@@ -940,7 +940,7 @@ class 协议端(OneBot端, 轮询骨架):
             with open(单, encoding="utf-8") as f:
                 行们 = f.read().splitlines()
         except OSError as e:
-            日志控制.打("警告", "昵称写回：读不到 %s（%s）" % (单, e))
+            日志控制.打("常规", "昵称写回：读不到 %s（%s）" % (单, e))
             return
         新行 = "昵称: '%s'" % 昵称.replace("'", "''")
         找到 = False
@@ -961,7 +961,7 @@ class 协议端(OneBot端, 轮询骨架):
             os.replace(临时, 单)
             日志控制.打("常规", "昵称已写回 账号信息.yaml：%s" % 昵称)
         except OSError as e:
-            日志控制.打("警告", "昵称写回失败：%s" % e)
+            日志控制.打("常规", "昵称写回失败：%s" % e)
 
     def 停(self):
         self._停.set()

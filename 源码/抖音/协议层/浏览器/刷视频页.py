@@ -145,7 +145,7 @@ def 等就绪(页器, 秒=20):
 
 
 def 切下一条(页器):
-    """滚轮翻一条；滚轮没翻过去兜底按 ArrowDown。回读作品id 变了算翻过去。"""
+    """滚轮翻一条；回读作品id 变了算翻过去。"""
     前 = 读推荐流(页器)
     try:
         框 = 页器.求值(_JS视频中心) or {"x": 400, "y": 300}
@@ -163,16 +163,6 @@ def 切下一条(页器):
         后 = 读推荐流(页器)
         if 后.get("作品id") and 后.get("作品id") != 前.get("作品id"):
             return {"翻了": True, "前": 前, "后": 后}
-    # 兜底：ArrowDown
-    try:
-        页器.按键("ArrowDown", "ArrowDown", 40)
-    except Exception:                                            # noqa: BLE001
-        pass
-    for _ in range(8):
-        页器.等(0.7)
-        后 = 读推荐流(页器)
-        if 后.get("作品id") and 后.get("作品id") != 前.get("作品id"):
-            return {"翻了": True, "前": 前, "后": 后, "靠": "ArrowDown"}
     return {"翻了": False, "前": 前, "后": 后}
 
 
