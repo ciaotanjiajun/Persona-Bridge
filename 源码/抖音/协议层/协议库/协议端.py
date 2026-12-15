@@ -537,7 +537,7 @@ class 协议端(OneBot端, 轮询骨架):
                              "nickname": self.自己.get("昵称") or ""}}
 
         # -------------------------------------------------- 认人（名片）
-        if action in ("douyin_nicknames", "get_nicknames"):
+        if action == "douyin_nicknames":
             # 刷一遍名片表：开一次无头浏览器读会话列表，再逐条 profile/other 反查 uid。
             # 慢（十几秒，还要一份登录态），所以做成动作让人显式催，不偷偷跑。
             try:
@@ -549,7 +549,7 @@ class 协议端(OneBot端, 轮询骨架):
             self._名片时刻 = time.time()
             return {"status": "ok", "retcode": 0, "data": 小结}
 
-        if action in ("douyin_nickname_list", "get_nickname_list"):
+        if action == "douyin_nickname_list":
             self.重读名片(最短间隔=0)
             return {"status": "ok", "retcode": 0,
                     "data": [{"user_id": 私信._整(uid), "nickname": 卡.get("昵称") or "",
@@ -763,7 +763,7 @@ class 协议端(OneBot端, 轮询骨架):
                       "set_self_longnick", "mark_msg_as_read"):
             return {"status": "ok", "retcode": 0, "data": None}
 
-        if action in ("delete_msg", "recall_msg"):
+        if action == "delete_msg":
             # 2026-11-26 实测：抖音**网页版私信没有撤回入口** ——
             # 自己发的消息上悬停不出「更多」、右键也没有菜单、整页找不到一个「撤回」文字节点。
             # 撤回只能手机端长按。所以这里如实拒绝，不让上游以为撤回成功。
@@ -780,14 +780,14 @@ class 协议端(OneBot端, 轮询骨架):
         # -------------------------------------------------- 刷视频 / 评论 / 弹幕
         # 这一族全是「开一次浏览器」的动作：慢（十几到几十秒）、要排队，所以一律显式叫，
         # 不偷偷跑。每一格都带 `回读`：抖音的「发出去了」只有页面回读算数。
-        if action in ("douyin_watch", "douyin_watch_state"):
+        if action == "douyin_watch":
             try:
                 作品, 答 = 刷视频.看(self.账号目录, 超时=self._发送超时)
             except 刷视频.桥失败 as e:
                 return self._刷失败(e)
             return {"status": "ok", "retcode": 0, "data": dict(作品, 浏览器=答.get("浏览器"))}
 
-        if action in ("douyin_watch_next", "douyin_next_video"):
+        if action == "douyin_watch_next":
             次 = int(params.get("count") or params.get("次") or 1)
             try:
                 表, 答 = 刷视频.下一条(self.账号目录, 次=次, 超时=self._发送超时)
@@ -797,7 +797,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": {"翻了": max(0, len(表) - 1), "看到的": 表,
                              "浏览器": 答.get("浏览器")}}
 
-        if action in ("douyin_auto_watch", "douyin_watch_auto"):
+        if action == "douyin_auto_watch":
             条数 = int(params.get("count") or params.get("条数") or 5)
             最短 = float(params.get("min_seconds") or params.get("最短秒") or 5)
             最长 = float(params.get("max_seconds") or params.get("最长秒") or 20)
@@ -812,7 +812,7 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0,
                     "data": {"条数": len(走过), "预算秒": 预算, "记录": 走过}}
 
-        if action in ("douyin_comment", "douyin_public_comment"):
+        if action == "douyin_comment":
             文字 = params.get("text") or params.get("message") or params.get("文字") or ""
             文字 = 文字 if isinstance(文字, str) else 私信.段们转纯文本(文字)
             if not str(文字).strip():
@@ -835,7 +835,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": {"作品id": 答.get("作品id"), "回读": 答.get("回读"),
                              "列表条数": 答.get("列表条数"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_frames", "douyin_screenshot", "douyin_storyboard"):
+        if action == "douyin_frames":
             # 把作品采样成几张画面（JPEG）交给上层视觉模型 —— 「看懂视频」的那一半。
             # 参考 LockyBee/dsh-douyin-agent：采样真实画面，不下载视频、不读音轨。
             作品 = str(params.get("video_id") or params.get("作品") or "")
@@ -855,7 +855,7 @@ class 协议端(OneBot端, 轮询骨架):
                              "文案": 答.get("文案"), "时长": 答.get("时长"),
                              "帧们": 答.get("帧们"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_share_video", "douyin_share"):
+        if action == "douyin_share_video":
             # 把一条作品**当卡片**分享给某个私信会话（走抖音自己的分享面板，
             # 面板里就有「分享给朋友 → 会话列表 → 每行一个『分享』」）。
             作品 = str(params.get("video_id") or params.get("作品") or "")
@@ -877,7 +877,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": {"作品id": 作品, "到": 答.get("发到"),
                              "面板提示": 答.get("面板提示"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_like", "douyin_digg"):
+        if action == "douyin_like":
             取消 = bool(params.get("cancel") or params.get("取消"))
             作品 = str(params.get("video_id") or params.get("作品") or "")
             if not 作品 and not (params.get("current") or params.get("当前")):
@@ -898,7 +898,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": {"作品id": 答.get("作品id"), "已赞": not 取消,
                              "回执": 答.get("回执"), "落地": 答.get("落地"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_favorite", "douyin_collect"):
+        if action == "douyin_favorite":
             取消 = bool(params.get("cancel") or params.get("取消"))
             作品 = str(params.get("video_id") or params.get("作品") or "")
             if not 作品 and not (params.get("current") or params.get("当前")):
@@ -937,7 +937,7 @@ class 协议端(OneBot端, 轮询骨架):
                              "之前": 答.get("之前"), "之后": 答.get("之后"),
                              "落地": 答.get("落地"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_comments", "get_douyin_comments"):
+        if action == "douyin_comments":
             try:
                 表, 答 = 刷视频.评论们(self.账号目录,
                                      作品=str(params.get("video_id") or params.get("作品") or ""),
@@ -947,7 +947,7 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0,
                     "data": {"作品id": 答.get("作品id"), "条数": len(表), "评论们": 表}}
 
-        if action in ("douyin_delete_comment", "douyin_comment_delete"):
+        if action == "douyin_delete_comment":
             文字 = params.get("text") or params.get("message") or params.get("文字") or ""
             文字 = 文字 if isinstance(文字, str) else 私信.段们转纯文本(文字)
             if not str(文字).strip():
@@ -962,7 +962,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": {"作品id": 答.get("作品id"), "删了": 答.get("删了"),
                              "滚了几轮": 答.get("滚了几轮"), "说明": 答.get("说明")}}
 
-        if action in ("douyin_danmaku", "douyin_video_danmaku"):
+        if action == "douyin_danmaku":
             文字 = params.get("text") or params.get("message") or params.get("文字") or ""
             文字 = 文字 if isinstance(文字, str) else 私信.段们转纯文本(文字)
             if not str(文字).strip():
@@ -980,14 +980,14 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0,
                     "data": {"作品id": 答.get("作品id"), "回读": 答.get("回读")}}
 
-        if action in ("douyin_live_rooms", "douyin_live_list"):
+        if action == "douyin_live_rooms":
             try:
                 房们, _ = 刷视频.直播间们(self.账号目录, 超时=self._发送超时)
             except 刷视频.桥失败 as e:
                 return self._刷失败(e)
             return {"status": "ok", "retcode": 0, "data": {"个数": len(房们), "房间们": 房们}}
 
-        if action in ("douyin_live_danmaku", "douyin_live_comment"):
+        if action == "douyin_live_danmaku":
             房间 = str(params.get("room_id") or params.get("房间") or "")
             文字 = params.get("text") or params.get("message") or params.get("文字") or ""
             文字 = 文字 if isinstance(文字, str) else 私信.段们转纯文本(文字)

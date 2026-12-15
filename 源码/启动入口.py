@@ -9,7 +9,7 @@
     python3 启动入口.py --平台 哔哩哔哩 --账号 3747577092640393
     python3 启动入口.py --平台 抖音  --账号 3911427406435783
 
-平台（大小写不敏感，别名认）：QQ / qq / 哔哩哔哩 / bili / 抖音 / dy
+平台：QQ / 哔哩哔哩 / 抖音（必须写规范名，不收简称、不猜大小写）
 账号：QQ 号 / 平台 uid。不传就取 账号/<平台>/ 下第一个目录。
 
 各平台协议端形态（2026-12-10 更新）：
@@ -22,13 +22,12 @@ import sys
 
 
 def _平台目录(平台):
-    表 = {"qq": "QQ", "哔哩哔哩": "哔哩哔哩", "bili": "哔哩哔哩",
-          "抖音": "抖音", "dy": "抖音"}
-    目 = 表.get(str(平台 or "").lower()) or 表.get(str(平台 or ""))
-    if not 目:
-        print("不认识的平台：%s（用 QQ / 哔哩哔哩 / 抖音）" % 平台, file=sys.stderr)
+    表 = {"QQ": "QQ", "哔哩哔哩": "哔哩哔哩", "抖音": "抖音"}
+    文 = str(平台 or "").strip()
+    if 文 not in 表:
+        print("不认识的平台：%s（只认 QQ / 哔哩哔哩 / 抖音）" % 平台, file=sys.stderr)
         sys.exit(2)
-    return 目
+    return 表[文]
 
 
 def _默认账号(平台目):
@@ -76,7 +75,7 @@ def _起Python(本层, 账号):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--平台", default="QQ", help="QQ / 哔哩哔哩 / 抖音")
+    ap.add_argument("--平台", required=True, help="QQ / 哔哩哔哩 / 抖音")
     ap.add_argument("--账号", default="", help="QQ 号 / 平台 uid。留空取第一个")
     args = ap.parse_args()
 

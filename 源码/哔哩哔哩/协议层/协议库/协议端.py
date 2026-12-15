@@ -353,62 +353,19 @@ class 协议端(OneBot端, 轮询骨架):
                               buvid=self._buvid(), cookie=self.cookie)
 
     def _发视频(self, 对方, 对象, 是群=False):
-        """分享一个视频到私信，返回 (最后一条 msg_key, 用了哪种方式)。
+        """分享视频卡片到私信，返回 (msg_key, "卡片")。
 
-        **有 access_token 就发真卡片**（gRPC + `msg_type=7` SHARE_V2，App私信.py）；
-        没有 / 发失败才退成「封面图 + 文案」。
-
-        web 那条 `web_im/send_msg` 从 2026-11-23 起**不再试卡片**了：
-        它对 4/6/7/8/9/11/14 一律回 -400（content 拼得跟手机发来的一模一样也 -400），
-        而每试一次就是一次风控失败计入，白挨。卡片的正当走法是 App 通道。
+        只走 App 通道的 SHARE_V2 卡片；发不出去就把失败抛给调用方，不改发文案。
         """
-        if not 是群:
-            try:
-                _型, 载荷 = 视频.视频卡(self.cookie, 对象)
-                键, _数 = self._用app发(对方, json.loads(载荷))
-                if 键:
-                    self._记消息(键, 对方, 1, 0, 自己的=True)
-                    self._存索引()
-                    return 键, "卡片"
-            except Exception as e:                          # noqa: BLE001
-                日志控制.打("常规", "分享视频：App 名片没发出去（%s），退封面图" % e)
-        return self._发封面加文案(对方, 对象, 是群), "封面图+文案"
-
-    def _发封面加文案(self, 对方, 对象, 是群=False):
-        """卡片发不出去时的退路：先发封面图，再发一条「标题 @UP · 时长 · 播放」+ 链接。"""
-        v = 视频.详情(self.cookie, 对象)
-        键们 = []
-        封面 = v.get("封面") or ""
-        if 封面:
-            try:
-                字节, 文件名, 扩 = 私信.取图字节(封面, self.cookie)
-                图 = 私信.上传图片(self.cookie, 字节, 文件名, self._csrf())
-                图.setdefault("image_type", 扩)
-                键, _数 = 私信.发图片(self.cookie, self.uin, 对方, 图,
-                                  csrf=self._csrf(), 对方是群=是群)
-                if 键:
-                    键们.append(键)
-            except Exception as e:                              # noqa: BLE001
-                日志控制.打("错误", "分享视频：封面没发出去（%s），只发文案" % e)
-        秒 = int(v.get("时长") or 0)
-        时长 = ("%d:%02d" % (秒 // 60, 秒 % 60)) if 秒 else ""
-        播放 = int((v.get("数据") or {}).get("view") or 0)
-        文案 = "视频【%s】@%s%s%s" % (
-            v.get("标题") or "", v.get("UP") or "",
-            (" · " + 时长) if 时长 else "",
-            (" · %.1f万播放" % (播放 / 10000.0)) if 播放 >= 10000 else
-            ((" · %d播放" % 播放) if 播放 else ""))
-        链 = (v.get("链接") or ("https://www.bilibili.com/video/%s" % v.get("bvid"))
-             if v.get("bvid") else ("https://www.bilibili.com/video/av%s" % v.get("aid")))
-        文案 += " " + 链
-        键, _数 = 私信.发消息(self.cookie, self.uin, 对方, 文案,
-                          csrf=self._csrf(), 对方是群=是群)
-        if 键:
-            键们.append(键)
-        for k in 键们:
-            self._记消息(k, 对方, 2 if 是群 else 1, 0, 自己的=True)
+        if 是群:
+            raise NotImplementedError("B 站群聊不发视频卡片（只有 App 私信支持）")
+        _型, 载荷 = 视频.视频卡(self.cookie, 对象)
+        键, _数 = self._用app发(对方, json.loads(载荷))
+        if not 键:
+            raise RuntimeError("分享视频：App 卡片没发出去（没拿到 msg_key）")
+        self._记消息(键, 对方, 1, 0, 自己的=True)
         self._存索引()
-        return 键们[-1] if 键们 else ""
+        return 键, "卡片"
 
     def 处理动作(self, action, params):
         # -------------------------------------------------- 我是谁 / 健康
@@ -439,7 +396,7 @@ class 协议端(OneBot端, 轮询骨架):
                                       "投递消息": self._统计.get("投递消息", 0),
                                       "轮询失败": self._统计.get("失败", 0)}}}
 
-        if action in ("get_csrf_token", "get_csrfToken"):
+        if action == "get_csrf_token":
             # 故意不提供 get_cookies：那等于把 SESSDATA 明文塞进动作回包（还会进日志），
             # 而本机要 cookie 的地方都是直接读账号信息.yaml。csrf 是短命值，可以给。
             return {"status": "ok", "retcode": 0, "data": {"token": self._csrf()}}
@@ -497,7 +454,7 @@ class 协议端(OneBot端, 轮询骨架):
                              "message_ids": 号们}}
 
         # -------------------------------------------------- 查一条消息
-        if action in ("get_msg", "get_message"):
+        if action == "get_msg":
             键 = params.get("message_id") or params.get("msg_id")
             if not 键:
                 raise ValueError("没给 message_id")
@@ -507,13 +464,11 @@ class 协议端(OneBot端, 轮询骨架):
                                        "message", "raw_message", "sender", "group_id")
                   if 事件.get(k) is not None}
             if not 出:
-                出 = {"message_id": str(键), "message": [], "raw_message": "",
-                      "time": int(记.get("time") or 0),
-                      "sender": {"user_id": int(记.get("talker") or 0), "nickname": ""}}
+                raise ValueError("找不到这条消息的事件内容：%s" % 键)
             return {"status": "ok", "retcode": 0, "data": 出}
 
         # -------------------------------------------------- 撤回
-        if action in ("delete_msg", "recall_msg"):
+        if action == "delete_msg":
             键 = params.get("message_id") or params.get("msg_id")
             if not 键:
                 raise ValueError("没给 message_id")
@@ -555,7 +510,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "note": "B 站只能拉这个会话最近的一批（≤50 条）；更早的没有翻页参数被验过"}
 
         # -------------------------------------------------- 人
-        if action in ("get_stranger_info", "get_user_info"):
+        if action == "get_stranger_info":
             号 = params.get("user_id")
             if not 号:
                 raise ValueError("没给 user_id")
@@ -580,7 +535,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "note": "哔哩哔哩没有好友关系，这里给的是%s"
                             % ("「互关的人」" if 只要互关 else "「我关注的人」")}
 
-        if action in ("bili_mutual_followings", "bili_friends"):
+        if action == "bili_mutual_followings":
             return {"status": "ok", "retcode": 0,
                     "data": 私信.互关列表(self.cookie, self.uin),
                     "note": "attribute=6 的才留下（B 站老字段：6 就是互关）"}
@@ -617,12 +572,12 @@ class 协议端(OneBot端, 轮询骨架):
                 "这个连接如实不做")
 
         # -------------------------------------------------- 未读 / 已读
-        if action in ("get_unread_count", "bili_unread"):
+        if action == "get_unread_count":
             数 = 私信.未读数(self.cookie)
             return {"status": "ok", "retcode": 0,
                     "data": dict(数, total=int(数.get("总未读") or 0))}
 
-        if action in ("mark_msg_as_read", "set_msg_read"):
+        if action == "mark_msg_as_read":
             # 要么给 message_id（走本地索引），要么直接给 user_id/group_id（标整个会话）
             键 = params.get("message_id")
             记 = self._找消息(键) if 键 else {}
@@ -639,14 +594,14 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0, "data": None}
 
         # -------------------------------------------------- 会话本身（B 站扩展动作）
-        if action in ("bili_session_ss", "bili_get_session_ss"):
+        if action == "bili_session_ss":
             对方 = params.get("user_id") or params.get("talker_id") or params.get("talker")
             if not 对方:
                 raise ValueError("没给 user_id")
             return {"status": "ok", "retcode": 0,
                     "data": 私信.会话设置(self.cookie, 对方, self._csrf())}
 
-        if action in ("bili_set_top", "bili_pin_session"):
+        if action == "bili_set_top":
             对方 = params.get("user_id") or params.get("talker_id") or params.get("talker")
             if not 对方:
                 raise ValueError("没给 user_id")
@@ -655,7 +610,7 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0, "data": None,
                     "note": "op_type：1 置顶 / 0 取消（2026-11-23 实测通过）"}
 
-        if action in ("bili_remove_session", "bili_delete_session"):
+        if action == "bili_remove_session":
             对方 = params.get("user_id") or params.get("talker_id") or params.get("talker")
             if not 对方:
                 raise ValueError("没给 user_id")
@@ -681,7 +636,7 @@ class 协议端(OneBot端, 轮询骨架):
 
         # -------------------------------------------------- 视频（看 / 赞 / 币 / 藏 / 三连 / 评论）
         # 这一组走 api.bilibili.com 的社区通道（cookie 同一份），参数与实测见 视频.py 的文件头。
-        if action in ("bili_video_info", "bili_video"):
+        if action == "bili_video_info":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频（视频 / bvid / aid 都行，链接也认）")
@@ -693,7 +648,7 @@ class 协议端(OneBot端, 轮询骨架):
                 pass
             return {"status": "ok", "retcode": 0, "data": 出}
 
-        if action in ("bili_like", "bili_set_like"):
+        if action == "bili_like":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频")
@@ -718,7 +673,7 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0, "data": None,
                     "note": "B 站自己的一键三连：赞 + 币 + 藏 + 分享（币会花掉）"}
 
-        if action in ("bili_fav", "bili_favorite"):
+        if action == "bili_fav":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频")
@@ -727,7 +682,7 @@ class 协议端(OneBot端, 轮询骨架):
                    取消, self._csrf())
             return {"status": "ok", "retcode": 0, "data": {"已收藏": not 取消}}
 
-        if action in ("bili_fav_list", "bili_fav_folders"):
+        if action == "bili_fav_list":
             return {"status": "ok", "retcode": 0,
                     "data": 视频.我的收藏夹(self.cookie, self.uin)}
 
@@ -739,7 +694,7 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0, "data": None,
                     "note": "只把 B 站的分享数 +1，不会发给任何人；要发给谁用 bili_send_video"}
 
-        if action in ("bili_comment", "bili_reply"):
+        if action == "bili_comment":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频")
@@ -749,7 +704,7 @@ class 协议端(OneBot端, 轮询骨架):
                         str(params.get("父") or params.get("parent") or ""), self._csrf())
             return {"status": "ok", "retcode": 0, "data": 出}
 
-        if action in ("bili_comment_del", "bili_delete_comment"):
+        if action == "bili_comment_del":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             号 = params.get("rpid") or params.get("评论id")
             if not 对象 or not 号:
@@ -757,12 +712,12 @@ class 协议端(OneBot端, 轮询骨架):
             视频.删评论(self.cookie, 对象, 号, self._csrf())
             return {"status": "ok", "retcode": 0, "data": None}
 
-        if action in ("bili_recommend", "bili_feed"):
+        if action == "bili_recommend":
             return {"status": "ok", "retcode": 0,
                     "data": 视频.推荐(self.cookie, int(params.get("数量") or params.get("ps") or 6),
                                    int(params.get("页") or params.get("fresh_idx") or 1))}
 
-        if action in ("bili_popular", "bili_hot"):
+        if action == "bili_popular":
             return {"status": "ok", "retcode": 0,
                     "data": 视频.热门(self.cookie, int(params.get("数量") or params.get("ps") or 10),
                                    int(params.get("分区") or params.get("rid") or 0))}
@@ -775,7 +730,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": 视频.搜索(self.cookie, 词, int(params.get("数量") or 10),
                                    int(params.get("页") or 1))}
 
-        if action in ("bili_playurl", "bili_play"):
+        if action == "bili_playurl":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频")
@@ -784,7 +739,7 @@ class 协议端(OneBot端, 轮询骨架):
                                       int(params.get("清晰度") or params.get("qn") or 80),
                                       int(params.get("分P") or 1))}
 
-        if action in ("bili_send_dynamic", "bili_post_dynamic"):
+        if action == "bili_send_dynamic":
             # 发动态是**公开**动作（粉丝在 t.bilibili.com 上看得见）。
             文本 = params.get("文本") or params.get("message") or params.get("内容") or ""
             出 = 视频.发动态(self.cookie, 文本, self._csrf(), self.uin,
@@ -792,14 +747,14 @@ class 协议端(OneBot端, 轮询骨架):
             return {"status": "ok", "retcode": 0, "data": 出,
                     "note": "要删就用 bili_del_dynamic + data.dyn_id"}
 
-        if action in ("bili_del_dynamic", "bili_delete_dynamic"):
+        if action == "bili_del_dynamic":
             dyn = params.get("dyn_id") or params.get("动态id") or params.get("id")
             if not dyn:
                 raise ValueError("没给 dyn_id")
             视频.删动态(self.cookie, dyn, self._csrf())
             return {"status": "ok", "retcode": 0, "data": None}
 
-        if action in ("bili_send_danmaku", "bili_dm_send"):
+        if action == "bili_send_danmaku":
             # 发弹幕是**公开**动作（别人在那条视频上看得见），调用前请想清楚。
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             文本 = params.get("文本") or params.get("message") or params.get("内容") or ""
@@ -814,7 +769,7 @@ class 协议端(OneBot端, 轮询骨架):
                                      int(params.get("分P") or 1), self._csrf()),
                     "note": "dmid 是撤回要用的；撤回有配额（实测剩几次会一起回话）"}
 
-        if action in ("bili_recall_danmaku", "bili_dm_recall"):
+        if action == "bili_recall_danmaku":
             cid = params.get("cid")
             dmid = params.get("dmid") or params.get("弹幕id")
             if not cid or not dmid:
@@ -822,7 +777,7 @@ class 协议端(OneBot端, 轮询骨架):
             视频.撤弹幕(self.cookie, cid, dmid, self._csrf())
             return {"status": "ok", "retcode": 0, "data": None}
 
-        if action in ("bili_danmaku", "bili_dm"):
+        if action == "bili_danmaku":
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对象:
                 raise ValueError("没给视频")
@@ -831,8 +786,8 @@ class 协议端(OneBot端, 轮询骨架):
                                    int(params.get("分P") or 1),
                                    int(params.get("最多") or params.get("limit") or 2000))}
 
-        if action in ("bili_send_video", "bili_share_to"):
-            # 把视频分享到某人私信里 —— 「分享给她」就是这一条。
+        if action == "bili_send_video":
+            # 把视频卡片分享到某人私信里 —— 「分享给她」就是这一条。
             对方 = params.get("user_id") or params.get("群") or params.get("group_id")
             对象 = params.get("视频") or params.get("bvid") or params.get("aid")
             if not 对方 or not 对象:
@@ -841,9 +796,7 @@ class 协议端(OneBot端, 轮询骨架):
             键, 方式 = self._发视频(对方, 对象, 是群)
             return {"status": "ok", "retcode": 0,
                     "data": {"message_id": 键, "方式": 方式},
-                    "note": "方式=卡片 才是真卡片（App 通道 gRPC msg_type=7，要这个号先有 "
-                            "access_token）；方式=封面图+文案 是没 token 或 App 通道失败时的退路。"
-                            "详见 哔哩哔哩/接口实测.md 第九节"}
+                    "note": "真卡片走 App 通道 gRPC msg_type=7，要这个号先有 access_token"}
 
         # -------------------------------------------------- 能力声明
         if action == "can_send_image":
