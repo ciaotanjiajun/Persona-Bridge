@@ -156,11 +156,11 @@ class 树:
         return 出
 
 
-def 解(hex_或_树):
-    """从 hex 串（解包原语的 正文_hex）或已是树的 dict 建 视图。"""
-    if isinstance(hex_或_树, dict):
-        return 树(hex_或_树)
-    return 树({"字段们": []})  # 兜底：真要解 hex 得先走「解包」原语
+def 解(树或空):
+    """建 树 视图；只接受已解包的树。"""
+    if not isinstance(树或空, dict):
+        raise TypeError("解() 只接受已解包的树")
+    return 树(树或空)
 
 
 # ---------------------------------------------------------------- 消息解析

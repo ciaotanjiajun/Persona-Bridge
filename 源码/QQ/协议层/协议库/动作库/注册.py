@@ -12,7 +12,7 @@ import importlib
 """
 
 
-from 原语客户端 import 原语, 端点
+from 原语客户端 import 原语
 
 # 逐个翻译好的动作模块登记在这里。
 模块们 = []
@@ -25,15 +25,14 @@ _原 = None
 def _客户端():
     global _原
     if _原 is None:
-        _原 = 原语(端点())
+        _原 = 原语()
     return _原
 
 
 def 处理动作(action, params):
-    """QQ 动作总入口：先在 Python 动作库里找，找不到返回 None（让 Rust 兜底）。
+    """QQ 动作总入口：在 Python 动作库里找，没有模块认领返回 None。
 
-    这样可以**渐进翻译**：已翻好的动作走 Python，没翻的继续走 Rust actions，
-    互不影响，翻一个接一个。
+    调用方拿到 None 回「未知动作」。
     """
     原 = _客户端()
     for m in 模块们:
@@ -44,4 +43,4 @@ def 处理动作(action, params):
                     "message": "%s: %s" % (type(e).__name__, e), "data": None}
         if r is not None:
             return r
-    return None  # 没翻的动作，走 Rust 兜底
+    return None

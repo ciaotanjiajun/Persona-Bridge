@@ -145,8 +145,8 @@ def _陪行协议(连, 首行, 剩):
                     回 = {"status":"failed","retcode":1500,
                           "message":"%s: %s" % (type(e).__name__, e),"data":None}
                 if 回 is None:
-                    # Python 动作库没这个动作 → 回 __未翻__，让 Rust 兜底
-                    回 = {"__未翻__": True}
+                    回 = {"status": "failed", "retcode": 1404,
+                          "message": "未知动作：%s" % 动作, "data": None}
                 连.sendall((json.dumps(回, ensure_ascii=False, default=str)+"\n").encode())
             # 下一行
             while b"\n" not in 缓:

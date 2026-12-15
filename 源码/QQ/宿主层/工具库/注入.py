@@ -1054,14 +1054,10 @@ def _写段(路径, 段名, 新值):
 
 
 def _值平台(值, 缺=""):
-    """账号信息.yaml 里的「平台」字段。
-
-    2026-11-23 之前这个字段叫「软件」——从旧备份恢复回来的账号文件还是那个写法，
-    读的时候顺手兼容一下：一个称呼不该让整个号读不出来。写回时一律用新名字。
-    """
+    """账号信息.yaml 里的「平台」字段。"""
     if not isinstance(值, dict):
         return 缺
-    return str(值.get("平台") or 值.get("软件") or 缺).strip()
+    return str(值.get("平台") or 缺).strip()
 
 
 def _账号平台(uin):
@@ -1764,12 +1760,7 @@ def 协议端单元(uin, 值=None, 平台="QQ"):
       · 不是 → persona-bridge-qq@<uin> 实例（端口/token/投递/运行时全在它自己的
         账号信息.yaml 里，各号互不相干；投递是 http 也照样能投，@实例自己会读）
 
-    「主单元跑的是哪个号」怎么看：**协议端是 Rust 之后，账号是用环境变量传的**
-    （`Environment=QQ_ACCOUNT=<uin>`，ExecStart 里不再有 `--账号 X`）。
-    以前拿 `--账号 X in ExecStart` 当判据 —— Rust 版 ExecStart 是裸的 qq-protocol，
-    永远比不中，于是**每个号都被误判成 @实例**，而 @实例是旧 Python 版的死单元、没日志，
-    表现就是「控制台协议端日志一片空白」。改成读主单元的 QQ_ACCOUNT；
-    万一还跑着旧 Python 版（ExecStart 带 `--账号`），仍走老判据兜底。
+    「主单元跑的是哪个号」看主单元 Environment 里的 QQ_ACCOUNT=<uin>。
     """
     uin = str(uin or "").strip()
     # 账号配置里写了平台就用它 —— 一多半调用方是「有值就顺手传进来」(协议端单元(uin, 值))，
@@ -1782,17 +1773,12 @@ def 协议端单元(uin, 值=None, 平台="QQ"):
         return 层路径.协议端单元(平台, uin) or ""
     if not uin:
         return "persona-bridge-qq"
-    # 主单元跑的是哪个号：Rust 版看 Environment 里的 QQ_ACCOUNT，旧 Python 版看 ExecStart 的 --账号。
     完 = subprocess.run(["systemctl", "--user", "show", "persona-bridge-qq",
-                         "-p", "Environment", "-p", "ExecStart", "--value"],
+                         "-p", "Environment", "--value"],
                         capture_output=True, text=True)
     文本 = (完.stdout or "") + (完.stderr or "")
-    # 1) Rust 版：Environment=QQ_ACCOUNT=<uin>
     _主 = re.search(r"\bQQ_ACCOUNT=([0-9]+)", 文本)
     if _主 and _主.group(1) == uin:
-        return "persona-bridge-qq"
-    # 2) 旧 Python 版兜底：ExecStart 里 `--账号 <uin>`
-    if ("--账号 %s" % uin) in 文本:
         return "persona-bridge-qq"
     return "persona-bridge-qq@%s" % uin
 

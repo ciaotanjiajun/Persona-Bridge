@@ -204,7 +204,3 @@ class 动作worker:
             连.sendall(体)
         except Exception as e:                                  # noqa: BLE001
             日志控制.打("错误", "动作后端回包失败：%s" % e)
-
-
-# 旧名兼容：协议端里写 `动作服务(...)` 也能用（换 import 即接线）。
-动作服务 = 动作worker

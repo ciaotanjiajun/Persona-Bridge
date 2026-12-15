@@ -510,35 +510,18 @@ def 图片OCR(原, params):
 
 
 def _私聊上传主机(上):
-    """私聊文件上传主机（照 NRM uploadPrivate 的选主机链，逐字段对齐）。
+    """私聊文件上传主机：取 rtpMediaPlatformUploadAddress(#210 首条) 的 inIP/inPort(#3/#4)。
 
-    新服务器只填 rtpMediaPlatformUploadAddress(#210 首条)：取它的 inIP/inPort(#3/#4)
-    —— 内网地址，highway PUT 实际要连的就是它；IP 是小端打包 32 位（小端点分）。
-    旧服务器回退字符串字段：uploadIp(#60) → uploadDomain(#70) → uploadIpList(#130 首条)
-    → uploadHttpsDomain(#150，配 uploadHttpsPort #140) → uploadDns(#160)，端口 uploadPort(#80)。
+    IP 是小端打包 32 位（小端点分）。
     """
     条们 = 上.重复(210) or []
-    if 条们 and isinstance(条们[0], 树):
-        里 = 条们[0]
-        ip = 里.取varint(3) or 0
-        if ip:
-            return 小端点分(ip), (里.取varint(4) or 0)
-    主机 = 上.取string(60) or 上.取string(70) or ""
-    if not 主机:
-        for f in 上.全部字段():
-            if f.get("字段号") == 130 and f.get("类型") in ("bytes", "msg"):
-                try:
-                    主机 = bytes.fromhex(f.get("值") or "").decode("utf-8", "ignore")
-                except Exception:                                # noqa: BLE001
-                    主机 = ""
-                if 主机:
-                    break
-    if not 主机:
-        域 = 上.取string(150) or ""
-        if 域:
-            return 域, (上.取varint(140) or 0)
-        主机 = 上.取string(160) or ""
-    return 主机, (上.取varint(80) or 0)
+    if not 条们 or not isinstance(条们[0], 树):
+        return "", 0
+    里 = 条们[0]
+    ip = 里.取varint(3) or 0
+    if not ip:
+        return "", 0
+    return 小端点分(ip), (里.取varint(4) or 0)
 
 
 def 上传私聊文件(原, params):

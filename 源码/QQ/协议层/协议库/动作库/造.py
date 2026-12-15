@@ -676,11 +676,6 @@ def 构造Oidb(命令, 子命令, body, 保留=0):
     return {"cmd": cmd, "body_hex": _hex(内)}
 
 
-def 构造发(原, 命令, 子命令, body_hex, 保留=0):
-    """兼容老签名：拿 hex 体 → 构造Oidb 包一层。"""
-    return 构造Oidb(命令, 子命令, bytes.fromhex(body_hex or ""), 保留)
-
-
 def 发解析(原, 命令, 子命令, body, 超时=8.0, 保留=0):
     """造包 + 发包解析 一条龙：直接拿 OneBot 结果。body 可以是 bytes 或 hex。"""
     b = body if isinstance(body, (bytes, bytearray)) else bytes.fromhex(body or "")

@@ -61,26 +61,23 @@ def 取登录信息(原, params):
 def 取自己资料(原, params):
     """get_self_info —— 登录账号资料（OneBot v11）。
 
-    走 0xfe1_2 取自己详细资料，取不到就回退登录基础信息。字段名对齐 OneBot。
+    走 0xfe1_2 取自己详细资料。字段名对齐 OneBot。
     """
     自己 = int(原.调("取自己账号") or 0)
     基础 = {"user_id": 自己, "nickname": 原.调("昵称") or ""}
-    try:
-        uid = 原.调("取uid", {"uin": 自己}) or ""
-        if not uid:
-            return _好(基础)
-        体 = 造.拼(造.字节段(1, 文本=uid))
-        包 = 造.构造Oidb(0xfe1, 2, 体, 1)
-        r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
-        if r.get("业务码", 0) == 0:
-            资料 = _线转字典(原, r.get("正文_hex", "")) or {}
-            # 把常见资料字段并进基础，缺的保留基础值
-            for k in ("nickname", "sex", "age", "level", "city", "country",
-                      "province", "sign", "生日", "性别", "年龄", "等级", "签名"):
-                if k in 资料 and 资料[k] not in (None, ""):
-                    基础[k] = 资料[k]
-    except Exception:                                            # noqa: BLE001
-        pass  # 取详细资料失败不致命，回退基础信息
+    uid = 原.调("取uid", {"uin": 自己}) or ""
+    if not uid:
+        return _错(1404, "取不到自己 uid")
+    体 = 造.拼(造.字节段(1, 文本=uid))
+    包 = 造.构造Oidb(0xfe1, 2, 体, 1)
+    r = 原.调("发包", {"cmd": 包["cmd"], "body_hex": 包["body_hex"], "超时": 8.0})
+    if r.get("业务码", 0) != 0:
+        return _错(r.get("业务码"), "取自己资料被拒：%s" % r.get("文案"))
+    资料 = _线转字典(原, r.get("正文_hex", "")) or {}
+    for k in ("nickname", "sex", "age", "level", "city", "country",
+              "province", "sign", "生日", "性别", "年龄", "等级", "签名"):
+        if k in 资料 and 资料[k] not in (None, ""):
+            基础[k] = 资料[k]
     return _好(基础)
 
 

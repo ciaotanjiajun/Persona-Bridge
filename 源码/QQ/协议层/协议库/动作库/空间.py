@@ -135,10 +135,9 @@ def 发说说(原, params):
     回 = r.get("数据") or {}
     if 回.get("code"):
         return _错(回.get("code"), "发布被拒：code=%s %s" % (回.get("code"), 回.get("message")))
-    # tid 在 t1_tid（发布回包顶层没有 tid 字段，真机实测），兜底才看 tid
-    tid = 回.get("t1_tid") or 回.get("tid") or ""
+    tid = 回.get("t1_tid") or ""
     if not tid:
-        return _错(1500, "发布失败：响应里没有 tid/t1_tid，多半是被内容审核挡了")
+        return _错(1500, "发布失败：响应里没有 t1_tid，多半是被内容审核挡了")
     return _好({"tid": tid, "content": 内容})
 
 
