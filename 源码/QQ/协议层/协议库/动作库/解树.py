@@ -14,7 +14,6 @@ Rust 的「解包」原语把 protobuf 字节解成：
 """
 
 import binascii
-import json
 
 
 def _读varint(buf, i):
@@ -483,12 +482,6 @@ def _解析邀请卡片(文):
         seq = int(s.group(1))
         if 群号 <= 0 or seq <= 0:
             return None
-        try:
-            with open("/tmp/卡片命中.log", "a", encoding="utf-8") as _f:
-                import time as _t
-                _f.write("%s 群号=%s seq=%s\n" % (_t.strftime("%H:%M:%S"), 群号, seq))
-        except Exception:
-            pass
         return {"类型": "邀请卡片", "群号": 群号, "seq": seq}
 
     # 1) 明文 JSON
@@ -532,20 +525,12 @@ def 解消息包(消息树):
     聊天类型 = _无符(头, 3)
     群信息 = _子(头, 8)
     群号 = _无符(群信息, 1) if 群信息 else 0
-    # 真机实测 头.8 结构（PushMsgBody 群信息）：f1=群号, f3=群人数, **f7=群名**
+    # 真机实测 头.8 结构（PushMsgBody 群信息）：f1=群号, **f7=群名**
     # （只在实时消息推送里有，历史/漫游消息不带）。
+    # 注意：f3 曾当成「群人数」，2026-12-16 核对是错的——
+    # 922305427 f3=3878 而 get_group_info 是 303；1047671116 f3=6473~6476（缓慢递增）而真实 375。
+    # 它语义未定，别再当人数往外报；要人数走 get_group_info（OIDB 0xfe7）。
     群名 = _串(群信息, 7) if 群信息 else None
-    群人数 = _无符(群信息, 3) if 群信息 else 0
-
-    # dump 真实 头 字段（临时，对完字段删）
-    try:
-        with open("/tmp/87头2.txt", "a", encoding="utf-8") as f:
-            f.write(json.dumps({
-                "头字段们": 头.全部字段() if 头 else None,
-                "发送者uid": 发送者uid,
-            }, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
 
     if 元:
         类型号, 子类型号 = _无符(元, 1), _无符(元, 2)
@@ -597,7 +582,7 @@ def 解消息包(消息树):
     if not 片段 and not 是聊天消息(类型号) and not 是系统通知(类型号):
         return None
     return {
-        "群号": 群号, "群名": 群名, "群人数": 群人数,
+        "群号": 群号, "群名": 群名,
         "发送者": 发送者, "发送者uid": 发送者uid, "peer": peer,
         "聊天类型": 聊天类型, "chatType": chat_type,
         "类型号": 类型号, "子类型号": 子类型号, "时间": 时间,
@@ -672,7 +657,7 @@ def _解群邀请87(消息树, pkgType=None, 自号=None):
 
     return {
         "群号": 群号,
-        "群名": None, "群人数": 0,
+        "群名": None,
         "发送者": invitorUin or 0,
         "发送者uid": invitorUid,
         "peer": targetUin or 0,
@@ -721,23 +706,6 @@ def _系统通知事件(d, 自号):
       · 被邀请人 = inner.targetUid / selfUin
       · flag = `invite:{groupUin}:{invitorUid}`（legacy flag，处理时可解析）
     """
-    # dump 原始结构（临时，对完字段删）
-    try:
-        with open("/tmp/群系统通知.txt", "a", encoding="utf-8") as f:
-            f.write(json.dumps({
-                "类型号": d.get("类型号"), "子类型号": d.get("子类型号"),
-                "群号": d.get("群号"), "发送者": d.get("发送者"),
-                "发送者uid": d.get("发送者uid"), "peer": d.get("peer"),
-                "时间": d.get("时间"), "msgId": d.get("msgId"), "seq": d.get("seq"),
-                # 87/525 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite）
-                "outer_groupUin": d.get("outer_groupUin"),
-                "inner_groupUin": d.get("inner_groupUin"),
-                "invitorUid": d.get("invitorUid"),
-                "targetUid": d.get("targetUid"),
-                "raw_fields": [f.get("字段号") for f in (d.get("raw_fields") or [])],
-            }, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
     类 = d.get("类型号") or 0
     子 = d.get("子类型号") or 0
     # 按 pkgType 区分 invite/add（照 NRM）
@@ -844,7 +812,7 @@ def 片段转文本(p):
 def 包成事件(d, 自号):
     """一条解好的消息 → OneBot 事件（MsgPush 和拉历史共用）。"""
     类 = d.get("类型号") or 0
-    # 群系统通知（529 系）：进群申请/邀请等，不当聊天消息。临时 dump 原始结构供对字段。
+    # 群系统通知（529 系）：进群申请/邀请等，不当聊天消息。
     段们 = d.get("片段") or []
     # 文件消息（私聊 offline file / 群文件）：解出真实文件段就当聊天消息走，msgType 无关
     # （真机见 529/167/82 都有）—— 不被 是系统通知(529) 劫走当通知、也不被 是聊天消息 挡。
@@ -877,8 +845,7 @@ def 包成事件(d, 自号):
         ev["group_id"] = d.get("群号") or 0
         if d.get("群名"):
             ev["group_name"] = d["群名"]
-        if (d.get("群人数") or 0) > 0:
-            ev["group_member_count"] = d["群人数"]
+        # 不再挂 group_member_count：PushMsgBody 头.8 f3 不是群人数（2026-12-16 核对）
     # 只挂 record 段元数据，_记消息 会存进 SQLite，fetch_ptt_text 按 message_id 取。
     # 图片段带原始字节，别挂（会炸 JSON 序列化）。
     语音们 = [p for p in 段们 if p.get("类型") == "record"]
