@@ -58,8 +58,12 @@ fi
 
 prefix="$(unit_prefix "$platform")"
 
-# 都用 @模板单元（不绑死任何号）
-unit="${prefix}@${account}.service"
+# QQ 用现役的固定单元 persona-bridge-qq.service；其他平台用 @模板单元（同 启动.sh）
+if [ "$prefix" = "persona-bridge-qq" ]; then
+  unit="persona-bridge-qq.service"
+else
+  unit="${prefix}@${account}.service"
+fi
 
 echo "停止 ${unit}（平台=${platform} 账号=${account}）…"
 if systemctl --user is-active --quiet "$unit"; then

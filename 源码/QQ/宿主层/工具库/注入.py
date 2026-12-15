@@ -449,7 +449,7 @@ def 处理一个(进程):
         行.append(起协议(账号["uin"], 值))
     else:
         行.append("配置里关了「注入后起协议端」| 协议端你自己起：\n"
-                  "systemctl --user start persona-bridge-qq@%s" % 账号["uin"])
+                  "systemctl --user start %s" % 协议端单元(账号["uin"]))
     return "\n".join(行)
 
 
@@ -817,8 +817,8 @@ def 端口归属():
 def _该号单元们(uin, 值=None):
     """停这个号的协议端要动哪些 unit。
 
-    QQ：投递是 http 的号可能占着主单元 persona-bridge-qq，另外还有自己的 @实例，
-        所以两个都列出来（停一个不存在的实例，systemctl 会如实报失败，无害）。
+    QQ 只有一张现役的固定单元 persona-bridge-qq.service
+    （QQ_ACCOUNT 写在它的 env 里），旧 @模板已作废删除。
     别的平台：一个号就是一个 @实例，没有「主单元」这一说。
     """
     if not isinstance(值, dict):
@@ -826,10 +826,8 @@ def _该号单元们(uin, 值=None):
     平台 = _值平台(值) or _账号平台(uin) or "QQ"
     if 平台 != "QQ":
         return [层路径.协议端单元(平台, uin)]
-    单元们 = ["persona-bridge-qq@%s" % uin]
-    if str(值.get("投递") or "").strip().lower().startswith("http"):
-        单元们.insert(0, "persona-bridge-qq")
-    return 单元们
+    单元 = 协议端单元(uin, 值) or ""
+    return [单元] if 单元 else []
 
 
 def 停协议端(uin):

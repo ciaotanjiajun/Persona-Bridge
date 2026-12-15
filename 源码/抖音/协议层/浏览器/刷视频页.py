@@ -19,6 +19,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -407,7 +408,6 @@ def 点互动(页器, 哪个, 想开):
         if 码 is not None and int(码) != 0:
             结果 = {"ok": False, "第几次": 次, "回执": 回执, "说明": "接口回了 status_code=%s" % 码}
             break
-        import re
         m2 = re.search(r"(?:^|&)(?:type|action)=(\d)", 请求体)
         发了值 = int(m2.group(1)) if m2 else None
         try:

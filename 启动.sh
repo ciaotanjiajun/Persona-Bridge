@@ -13,6 +13,7 @@
 # 用 systemctl --user 管（和现有 service 一致，开机自启也走 systemd）。
 # 停：./停止.sh
 set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # 平台名 → systemd 单元前缀
 unit_prefix() {
@@ -50,8 +51,13 @@ fi
 
 prefix="$(unit_prefix "$platform")"
 
-# 都用 @模板单元（单元文件里只有一个 %i，不绑死任何号）
-unit="${prefix}@${account}.service"
+# QQ 用现役的固定单元 persona-bridge-qq.service（QQ_ACCOUNT / QQ_RUNTIME_DIR 等 env 在单元里）；
+# 其他平台还是 @模板单元（一个号一个实例）——旧 persona-bridge-qq@.service 已过期，别再走它。
+if [ "$prefix" = "persona-bridge-qq" ]; then
+  unit="persona-bridge-qq.service"
+else
+  unit="${prefix}@${account}.service"
+fi
 
 echo "启动 ${unit}（平台=${platform} 账号=${account}）…"
 systemctl --user start "$unit"
