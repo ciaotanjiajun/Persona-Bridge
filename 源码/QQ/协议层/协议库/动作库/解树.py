@@ -217,7 +217,7 @@ def _路数(m, 号列):
 
 
 class rkey缓存:
-    """图片 CDN 直链要 &rkey=，缺了就打不开。换到的 rkey 存这里兜底。"""
+    """图片 CDN 直链要 &rkey=，缺了就打不开。刷新时按场景存 rkey。"""
 
     _表 = {}
 
@@ -229,25 +229,23 @@ class rkey缓存:
                 cls._表[int(k)] = str(v)
 
     @classmethod
-    def 取(cls, 类=0):
-        """按图的场景取 rkey：0=不挑（群图优先），10=私聊图，20=群图。
-        0x9067_202 回表里 10=私聊、20=群聊、2=兜底。用错了 CDN 也 400。"""
-        if 类:
-            v = cls._表.get(类) or cls._表.get(2)
-            if v:
-                return v
-        for 键 in (20, 10, 2):
-            v = cls._表.get(键)
-            if v:
-                return v
-        return ""
+    def 取(cls, 场景):
+        """按图片场景取 rkey：10=私聊图，20=群聊图。
+
+        必须给场景；缺这个场景就返回空串，不拿另一个场景的 rkey 凑
+        （0x9067_202 的 10/20 不能混用，用错 CDN 会 400）。
+        """
+        场景 = int(场景 or 0)
+        if 场景 not in (10, 20):
+            raise ValueError("不认识的图片场景：%r" % (场景,))
+        return cls._表.get(场景, "")
 
 
-def 解图片(体树):
+def 解图片(体树, 场景=0):
     """图片元素 → {类型:图片, url, 文件名, ...}。
 
-    URL 拼不出来（域名/路径缺、rkey 没换到）但 MD5 文件名还在时，
-    照样返回，让 get_image 去 QQ 本机缓存按 md5 捞原图。
+    场景（10=私聊/20=群聊）由消息头决定；只取该场景的缓存 rkey。
+    URL 拼不出来但 MD5 文件名还在时照样返回，让 get_image 去 QQ 本机缓存捞原图。
     什么都解不出才返回 None。
     """
     m = 体树 if isinstance(体树, 树) else 树(体树)
@@ -257,8 +255,8 @@ def 解图片(体树):
     能拼链 = bool(域名 and 路径 and 路径.startswith("/download"))
     if not 能拼链 and not 文件名:
         return None
-    # 新鲜 rkey 优先（缓存每 30 秒从 0x9067_202 刷），消息自带的是建消息那会儿的旧值容易 400
-    rkey = rkey缓存.取() or _路串(m, [2, 2, 1, 11, 30])
+    缓存键 = rkey缓存.取(场景) if 场景 else ""
+    rkey = 缓存键 or _路串(m, [2, 2, 1, 11, 30])
     子类 = _路数(m, [2, 2, 1, 1])
     摘要 = _路串(m, [2, 2, 1, 2]) or ("[动画表情]" if 子类 == 1 else "[图片]")
     return {
@@ -354,7 +352,7 @@ def 成树(数据):
     return 树({"字段们": []})
 
 
-def 解一个元素(元素树):
+def 解一个元素(元素树, 图片场景=0):
     """Elem → 片段 dict 或 None（该丢的）。"""
     m = 成树(元素树)
     for f in m.全部字段():
@@ -385,12 +383,12 @@ def 解一个元素(元素树):
         if 号 == 53:
             # commonElem：f1=48=图片
             if _无符(内, 1) == 48:
-                图 = 解图片(内)
+                图 = 解图片(内, 图片场景)
                 if 图:
                     return 图
                 f2 = _子(内, 2)
                 if f2 is not None:
-                    图 = 解图片(f2)
+                    图 = 解图片(f2, 图片场景)
                     if 图:
                         return 图
                 return {"类型": "图片", "url": ""}
@@ -424,7 +422,7 @@ def 解一个元素(元素树):
             # → {群号, seq}（seq 是真实审批 msgseq，处理群邀请要带回去）
             内1 = _无符(内, 1)
             if 内1 == 48:
-                图 = 解图片(内)
+                图 = 解图片(内, 图片场景)
                 if 图:
                     return 图
             # 试解卡片（ark）：字段号 1 是卡片载荷（真机为 0x01 + deflate(JSON)）
@@ -553,6 +551,8 @@ def 解消息包(消息树):
             解87["raw_fields"] = 消息.全部字段()
             return 解87
 
+    # 图片 rkey 要分场景：群图 20 / 私聊图 10（0x9067_202 两种不通用）
+    图片场景 = 20 if ((群号 or 0) > 0 or 类型号 == 82) else 10
     片段 = []
     if 内容:
         内 = _子(内容, 1)
@@ -560,7 +560,7 @@ def 解消息包(消息树):
             # RichText{ 1 样式, 2 elems(重复), 3 notOnlineFile, 4 ptt }
             for f in 内.重复(2):
                 if isinstance(f, 树):
-                    x = 解一个元素(f)
+                    x = 解一个元素(f, 图片场景)
                     if x:
                         片段.append(x)
             ptt体 = _子(内, 4)
@@ -664,9 +664,7 @@ def _解群邀请87(消息树, pkgType=None, 自号=None):
         "聊天类型": 0, "chatType": 0,
         "类型号": pkgType, "子类型号": 0,
         "时间": 0, "msgId": 0, "seq": 0, "片段": [],
-        # 87/525 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite）
-        "outer_groupUin": 群号,
-        "inner_groupUin": 群号,
+        # 87/525/84 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite/decodeGroupJoinRequest）
         "invitorUid": invitorUid,
         "invitorUin": invitorUin,
         "targetUid": targetUid,
@@ -679,80 +677,66 @@ def 是聊天消息(类):
 
 
 def 是系统通知(类):
-    """群系统通知（进群申请/邀请/被踢等）—— msgType 529/87/525/84 系。
+    """群申请/邀请通知 —— 只认 84/87/525。
 
     照 NRM msg-push/enums.ts PkgType：
       84  = GroupRequestJoinNotice   （别人申请进群）
       87  = GroupInviteNotice        （邀请我进群，实时推送）
       525 = GroupRequestInvitationNotice（邀请者拉人，含邀请我）
-      529 = 群系统通知（被踢/管理员变更等）
+    529 是群系统通知（被踢/管理员变更等），不是审批请求，不在这里转成 request。
     """
-    return 类 in (529, 87, 525, 84)
+    return 类 in (87, 525, 84)
 
 
 def _系统通知事件(d, 自号):
-    """群系统通知（进群申请/邀请）→ 事件。照 NRM msg-push/decoders/group-join-request.ts。
+    """群申请/邀请通知 → 事件。照 NRM msg-push/decoders/group-join-request.ts。
 
     NRM 区分（pkgType → sub_type）：
       84  → add   （别人申请进群）—— decodeGroupJoinRequest（GroupJoin）
       87  → invite（邀请我进群，实时推送）—— decodeGroupInvitation（GroupInvitation）
       525 → invite（邀请者拉人，含邀请我）—— decodeGroupInvite（GroupInvite）
-      529 → 看子类型（被踢/管理员变更等）
 
     NRM 关键（照 decodeGroupInvitation/decodeGroupInvite）：
       · 87/525 是独立 protobuf（GroupInvitation/GroupInvite），不是 PushMsgBody
-        → 群号在 inner.groupUin（嵌套 msg），不是 PushMsgBody.头.8.1
-      · 邀请人 = inner.invitorUid / invite.invitorUid
-      · 被邀请人 = inner.targetUid / selfUin
-      · flag = `invite:{groupUin}:{invitorUid}`（legacy flag，处理时可解析）
+        → 群号由 _解群邀请87 解到 群号（嵌套 msg），不取 PushMsgBody.头.8.1
+      · 邀请人 = invitorUid / invitorUin
+      · 被邀请人 = targetUid / targetUin
+      · flag = `invite:{groupUin}:{invitorUid}` / `add:{groupUin}:{targetUid}`
     """
     类 = d.get("类型号") or 0
     子 = d.get("子类型号") or 0
-    # 按 pkgType 区分 invite/add（照 NRM）
     if 类 == 84:
         sub_type = "add"          # 别人申请进群
     elif 类 in (87, 525):
         sub_type = "invite"       # 邀请我进群
     else:
-        # 529 看子类型号：暂归 invite（待真机对字段）
-        sub_type = "invite"
-    # eventType 原样（群邀请=2，别人申请=1/22）—— NRM 用 eventType，不转换
-    if sub_type == "invite":
-        event_type = 2            # NRM isSelfGroupInvitation = eventType==2
-    else:
-        event_type = 1            # 别人申请进群
+        return None
+    event_type = 2 if sub_type == "invite" else 1
 
-    # 87/525/84 独立 protobuf 字段（NRM decodeGroupInvitation/decodeGroupInvite/decodeGroupJoinRequest）
-    # 群号：inner.groupUin（87）/ outer.groupUin（525/84）/ d.群号（529/兜底）
-    群号 = (d.get("inner_groupUin") or d.get("outer_groupUin")
-            or d.get("群号") or 0)
-    # invitorUid 在 inner.5（targetUid），不在 inner.6（真机实测）
-    邀请人uid = d.get("invitorUid") or d.get("targetUid") or ""
-    邀请人 = d.get("invitorUin") or 0
-    # targetUid 在 头.6（toUid = 机器人 UID），不在 inner
-    被邀uid = d.get("targetUid") or ""
-    被邀uin = d.get("targetUin") or 0
+    群号 = int(d.get("群号") or 0)
+    if not 群号:
+        return None
+    邀请人uid = str(d.get("invitorUid") or "")
+    邀请人 = int(d.get("invitorUin") or 0)
+    被邀uid = str(d.get("targetUid") or "")
+    被邀uin = int(d.get("targetUin") or 0)
 
     # user_id = 邀请人 UIN（NRM: fromUin = resolveUidToUin(invitorUid)）
-    # 但 invitorUin 可能为 0（NRM 只给 invitorUid），用 查uin 反查
+    # invitorUin 可能为 0（NRM 只给 invitorUid），用 查uin 反查
     if not 邀请人 and 邀请人uid:
         try:
             import 注册 as 动作库
             r = 动作库.处理动作("查uin", {"uid": 邀请人uid})
             if r and r.get("status") == "ok":
-                邀请人 = (r.get("data") or {}).get("uin") or 0
+                邀请人 = int((r.get("data") or {}).get("uin") or 0)
         except Exception:
             pass
 
-    # NRM legacy flag：`invite:{groupUin}:{invitorUid}`（处理时可解析回群号+邀请人）
-    # 注意：NRM flag 是 invite:群号:邀请人uid，不是 sequence（87/525 不带审批 msgseq）
-    if sub_type == "invite" and 群号:
-        flag = "invite:%d:%s" % (群号, 邀请人uid or "")
-    elif sub_type == "add" and 群号:
-        flag = "add:%d:%s" % (群号, 被邀uid or "")
+    # 当前事件自带的 flag：`invite:群号:邀请人uid` / `add:群号:被邀人uid`
+    if sub_type == "invite":
+        flag = "invite:%d:%s" % (群号, 邀请人uid)
     else:
-        # 兜底：529/84 用 sequence（PushMsgBody 走老路）
-        flag = str(d.get("seq") or d.get("msgId") or 0)
+        flag = "add:%d:%s" % (群号, 被邀uid)
 
     return {
         "post_type": "request",
@@ -762,10 +746,10 @@ def _系统通知事件(d, 自号):
         "time": d.get("时间") or 0,
         "self_id": 自号,
         "group_id": 群号,
-        "user_id": 邀请人 or d.get("发送者") or d.get("peer") or 0,
-        "uid": 邀请人uid or d.get("发送者uid") or "",
-        "invited_user_id": 被邀uin or 0,
-        "invited_uid": 被邀uid or "",
+        "user_id": 邀请人,
+        "uid": 邀请人uid,
+        "invited_user_id": 被邀uin,
+        "invited_uid": 被邀uid,
         "flag": flag,
         "comment": "",
         "_子类型号": 子,
@@ -812,11 +796,9 @@ def 片段转文本(p):
 def 包成事件(d, 自号):
     """一条解好的消息 → OneBot 事件（MsgPush 和拉历史共用）。"""
     类 = d.get("类型号") or 0
-    # 群系统通知（529 系）：进群申请/邀请等，不当聊天消息。
     段们 = d.get("片段") or []
-    # 文件消息（私聊 offline file / 群文件）：解出真实文件段就当聊天消息走，msgType 无关
-    # （真机见 529/167/82 都有）—— 不被 是系统通知(529) 劫走当通知、也不被 是聊天消息 挡。
-    # 真系统通知/控制推送/下载回执没有文件段，仍照旧走 系统通知 或被挡（照 NRM classifyMessageSurvival：有内容留）。
+    # 文件消息（私聊 offline file / 群文件）：解出真实文件段就当聊天消息走，msgType 无关。
+    # 真系统通知/控制推送/下载回执没有文件段，仍照旧被挡（照 NRM classifyMessageSurvival：有内容留）。
     有文件 = any((p.get("类型") == "文件") for p in 段们)
     if not 有文件:
         if 是系统通知(类):

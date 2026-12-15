@@ -26,7 +26,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import 日志控制  # noqa: E402
 import 层路径  # noqa: E402
-import v12  # noqa: E402  两代协议的翻译层，见 v12.py
 import 网络  # noqa: E402  WebSocket 网络层（WS 服务端 / 反向客户端）
 
 
@@ -473,30 +472,17 @@ class 动作服务:
                     return self._回({"status": "failed", "retcode": 1400,
                                      "message": "请求体不是 JSON"}, 400)
                 路径 = self.path.strip("/").split("?")[0]
-                动作 = v12.动作名(路径, 参数)
+                动作 = 路径
                 参数.pop("action", None)
                 if not 动作:
                     return self._回({"status": "failed", "retcode": 1400,
                                      "message": "没给 action"}, 400)
-                # 这个请求按 12 还是 11 处理：路径 v12 前缀 / X-OneBot-Version 头 /
-                # 只有 12 才有的动作名 / 参数里带 detail_type。11 的老调用一条都不命中，
-                # 所以 12 是叠加上去的，不是替换 —— 这就是向下兼容。
-                十二 = v12.是十二(路径, 参数, self.headers.get("X-OneBot-Version", ""))
                 if 日志控制.要("详细"):
                     短 = json.dumps(参数, ensure_ascii=False, default=str)
-                    日志控制.打("详细", "动作 %s%s 参数 %s%s"
-                                      % (动作, "（12）" if 十二 else "", 短[:300],
-                                         "…" if len(短) > 300 else ""))
+                    日志控制.打("详细", "动作 %s 参数 %s%s"
+                                      % (动作, 短[:300], "…" if len(短) > 300 else ""))
                 try:
-                    if 十二 and 动作 == "get_supported_actions":
-                        结果 = v12.转结果(动作, {"status": "ok", "retcode": 0, "data": []},
-                                          getattr(端.协议端, "平台", None))
-                    elif 十二:
-                        实动作, 实参 = v12.动作(动作, 参数)
-                        结果 = v12.转结果(动作, 端.协议端.处理动作(实动作, 实参),
-                                          getattr(端.协议端, "平台", None))
-                    else:
-                        结果 = 端.协议端.处理动作(动作, 参数)
+                    结果 = 端.协议端.处理动作(动作, 参数)
                 except NotImplementedError as e:
                     结果 = {"status": "failed", "retcode": 1404,
                             "message": str(e), "data": None}
@@ -531,15 +517,11 @@ class OneBot端:
       · 投递 直接用（所有事件都是「一句话 + 若干段」，与平台无关）
       · 处理动作 必须自己实现（那是平台专属的知识）
 
-    协议版本 决定往机器人推哪一代事件格式：
-      "12"  推 OneBot 12 事件（段数组 + 字符串 ID + self 对象），见 v12.转事件。默认
-      "11"  回落：原样推 OneBot 11 事件，给只认老格式的对端用
-    动作侧不用这个开关：11 和 12 的名字同时都认，谁发谁选代。
+    机器人哪边是多少号、哪个平台由事件自己带（self_id / 平台 / 平台段落），
+    这里原样投递 OneBot 11 事件，不再做协议版本翻译。
     """
 
-    协议版本 = "12"
-    # 这个连接是哪个平台。12 事件的 self.platform 就用它 ——
-    # 以前这一格写死 qq，哔哩哔哩的事件也被标成 qq，机器人那边分不清是谁。
+    # 这个连接是哪个平台（协议端事件 / 日志里标平台用）。
     平台 = "qq"
 
     def 启动WS(self, 主机="0.0.0.0", 端口=0, token="", 路径="/",
@@ -575,9 +557,6 @@ class OneBot端:
         try:
             体 = json.dumps(事件, ensure_ascii=False, default=str).encode()
             发 = 体
-            if str(self.协议版本 or "12").strip() != "11":
-                发 = json.dumps(v12.转事件(事件, self.平台), ensure_ascii=False,
-                                default=str).encode()
 
             # 1. HTTP 投递（POST 给机器人）
             req = urllib.request.Request(

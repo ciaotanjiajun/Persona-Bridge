@@ -48,7 +48,7 @@ class 协议端:
                 self.投递({"post_type": "meta_event", "meta_event_type": "heartbeat",
                            "self_id": self.账号,
                            "interval": 30000,
-                           "self": {"platform": "qq", "user_id": self.账号}})
+                           "平台": "QQ"})
                 self._刷rkey()
             except Exception:
                 pass
@@ -282,7 +282,7 @@ class 协议端:
     def 上报登录态(self, 登录态):
         self.投递({"post_type": "meta_event", "meta_event_type": "login_state",
                    "self_id": self.账号,
-                   "self": {"platform": "qq", "user_id": self.账号},
+                   "平台": "QQ",
                    "data": 登录态 or {"loggedIn": False}})
 
     def _预热名单(self):
@@ -292,7 +292,7 @@ class 协议端:
             动作库.处理动作("get_group_list", {"预热": True})
         except Exception:                                        # noqa: BLE001
             pass
-        # 预热图片下载 rkey：图片 CDN 直链要 &rkey=，消息里不带 rkey 时靠缓存兜底。
+        # 预热图片下载 rkey：消息里不带 rkey 时按消息场景（私聊/群）从缓存取。
         # 以前没人拉 rkey 表，rkey缓存 一直空 → 不带 rkey 的图解包后 url=""，取图失败（2026-12-13 修）。
         self._刷rkey()
 

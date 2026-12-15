@@ -292,10 +292,8 @@ def 群申请处理(原, params):
       · message 必写，空串会被拒；空理由用单个空格
       · subCommand：main=1，filtered=2
 
-    缺 sequence 时（87/525 推送上来的 legacy flag `invite:{群号}:{邀请人uid}`）：
-      照 NRM request-actions.ts 的 legacy 分支，去 **UID 型 0x10C0 收件箱**
-      （主箱 + 过滤箱都查）按 群号 + state=1 + 类型 + 邀请人/被邀人 uid 匹配，
-      取那条的 sequence / eventType / filtered / operateTransInfo 再发 0x10C8。
+    只有邀请卡片里落盘的 msgseq 或调用方显式给的 sequence 能发起审批；
+    不再去 0x10C0 收件箱按 flag 反查 legacy 条目。
     """
     flag = params.get("flag") or ""
     群号 = int(params.get("group_id") or 0)
@@ -306,59 +304,33 @@ def 群申请处理(原, params):
     事件类型 = int(事件类型 or 0)
     过滤 = bool(params.get("filtered"))
     凭证 = params.get("operate_trans_info") or params.get("operateTransInfo") or ""
-    目标uid = ""
     类型名 = ""
 
-    # ---- 解 flag ----
-    if isinstance(flag, str) and ":" in flag:
-        parts = flag.split(":")
-        if parts[0] in ("invite", "add"):
-            # invite:{群号}:{邀请人uid}  /  add:{群号}:{被邀人uid}
-            类型名 = parts[0]
-            try:
-                if not 群号:
-                    群号 = int(parts[1])
-            except Exception:
-                pass
-            if len(parts) >= 3:
-                目标uid = parts[2] or ""
-        elif parts[0] == "slreq" and len(parts) >= 5:
-            # slreq:1:{sequence}:{群号}:{eventType}:{filtered}
-            try:
-                序号 = 序号 or int(parts[2])
-                群号 = 群号 or int(parts[3])
-                事件类型 = 事件类型 or int(parts[4])
-                if len(parts) >= 6:
-                    过滤 = 过滤 or bool(int(parts[5]))
-            except Exception:
-                pass
+    # ---- 解 flag（当前事件只有 invite:群号:邀请人uid / add:群号:被邀人uid）----
+    if flag:
+        parts = str(flag).split(":")
+        if len(parts) < 3 or parts[0] not in ("invite", "add") or not parts[1].isdigit():
+            return _错(1400, "flag 格式不对：%s" % flag)
+        类型名 = parts[0]
+        if not 群号:
+            群号 = int(parts[1])
 
     同意 = bool(params.get("approve") or False)
 
-    # ---- 第一优先：私聊邀请卡片的 msgseq（NRM 主路径；已落盘，重启不丢）----
+    # ---- 私聊邀请卡片的 msgseq（NRM 主路径；已落盘，重启不丢）----
     if not 序号:
         try:
             序号 = int(原.调("取邀请卡片序号", {"群号": 群号}) or 0)
-        except Exception:
-            序号 = 0
+        except Exception as e:
+            return _错(1500, "取邀请卡片序号失败：%s" % e)
         if 序号:
             事件类型 = 事件类型 or 2          # 卡片路径：NRM 固定 eventType=2
             过滤 = False
 
-    # ---- 兜底：UID 型 0x10C0 收件箱（NRM legacy 分支；真实环境常为空）----
-    if not 序号:
-        找到 = _找待处理请求(原, 群号, 目标uid, 类型名)
-        if 找到:
-            序号 = int(找到.get("sequence") or 0)
-            if not 事件类型:
-                事件类型 = int(找到.get("event_type") or 0)
-            过滤 = bool(找到.get("filtered"))
-            凭证 = 凭证 or (找到.get("operate_trans_info") or "")
-
     if not 群号:
         return _错(1400, "缺 group_id（flag=%s 没解析出群号）" % flag)
     if not 序号:
-        return _错(1401, "缺审批 sequence（该群不在 0x10C0 收件箱，且没有邀请卡片 msgseq）")
+        return _错(1401, "缺审批 sequence（没有邀请卡片 msgseq）")
     if not 事件类型:
         事件类型 = 1 if 类型名 == "add" else 2
 
@@ -399,34 +371,6 @@ def 群申请处理(原, params):
         return _好({"done": True, "approve": 同意, "sequence": 序号,
                     "event_type": 事件类型, "filtered": 过滤})
     return _错(r.get("业务码", 1), "群申请处理被拒：%s" % r.get("文案"))
-
-
-def _找待处理请求(原, 群号, 目标uid, 类型名):
-    """UID 型 0x10C0 收件箱（主箱 + 过滤箱）里按 NRM 条件捞那一条。
-
-    匹配：group_id 相同、state=1(pending)、sub_type 相同，且
-      invite → invitor_uid 对上；add → target uid 对上。
-    """
-    for filtered in (False, True):
-        try:
-            列 = 群申请列表(原, {"count": 100, "subCommand": 2 if filtered else 1,
-                                "保留": 0, "只pending": True})
-        except Exception:
-            continue
-        for 条 in (列.get("data") or []):
-            if int(条.get("group_id") or 0) != int(群号):
-                continue
-            if 类型名 and (条.get("sub_type") or "") != 类型名:
-                continue
-            if 类型名 == "invite":
-                对方 = 条.get("invitor_uid") or ""
-            else:
-                对方 = 条.get("uid") or ""
-            if 目标uid and 对方 and 对方 != 目标uid:
-                continue
-            条["filtered"] = filtered
-            return 条
-    return None
 
 
 # ================================================================ 网页公告（web.qun.qq.com announce）

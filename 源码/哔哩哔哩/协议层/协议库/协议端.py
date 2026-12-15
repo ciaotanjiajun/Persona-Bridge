@@ -86,7 +86,7 @@ def _写json(路径, 值):
 class 协议端(OneBot端, 轮询骨架):
     """一个 B 站号 = 一个进程 = 一个 OneBot 端点（与 QQ 侧同构）。"""
 
-    # 12 事件的 self.platform 用这个。机器人那边靠它分平台，不能标成 qq。
+    # 协议端事件里的平台标记用这个。机器人那边靠它分平台，不能标成 qq。
     平台 = "bilibili"
     # 心跳事件里的「平台」用中文名；轮询骨架的失败类是自家 私信.失败
     平台名 = "哔哩哔哩"
@@ -97,9 +97,6 @@ class 协议端(OneBot端, 轮询骨架):
         self.配置 = 配置
         self.uin = str(配置.get("uin") or os.path.basename(账号目录))
         self.投递地址 = str(配置.get("投递") or "").strip()
-        # 事件默认推 OneBot 12；这个号的配置里写 协议版本: 11 就回落成老格式。
-        # 跟 QQ 侧同一个开关名，换平台不用另学一套。
-        self.协议版本 = str(配置.get("协议版本") or OneBot端.协议版本).strip() or "12"
         self.轮询秒 = max(3.0, float(配置.get("轮询秒") or 8))
         self.自动已读 = bool(配置.get("自动已读", True))
         self._停 = threading.Event()
@@ -202,37 +199,24 @@ class 协议端(OneBot端, 轮询骨架):
         B 站当场给你 -509（请求过于频繁），TLS 层也开始丢连接 —— 日志里那一片
         `轮询出错：handshake operation timed out / Connection reset` 就是这么来的，
         一天 1200 多次。会话列表本身只要 1 次请求，撑得住。
-
-        代价：**手机上看过的那条，未读会被清掉**。所以留个兜底 —— 每
-        `兜底全拉轮数` 轮，把记得住游标的会话无条件拉一次，漏不掉。
         """
         会话们 = 私信.会话列表(self.cookie, session_type)
         投了 = 0
-        self._轮序 = int(getattr(self, "_轮序", 0) or 0) + 1
-        兜底 = (self._轮序 % max(1, int(getattr(self, "兜底全拉轮数", 6) or 6)) == 0)
         for 会话 in 会话们:
             talker = str(会话.get("talker_id") or "")
             if not talker:
                 continue
             未读 = int(会话.get("unread_count") or 0)
             上一轮 = int(self._游标.get(talker) or 0)
-            # 没未读就别去拉消息（省请求）；兜底那一轮例外，防止「在手机上看过了」被漏掉
-            if not 未读 and not (兜底 and 上一轮):
+            if not 未读:
                 continue
-            # 第一次见这个会话（没游标）→ 别把历史灌进机器人：
-            # 有未读就只投「未读那几条」（未读的都是最近收到的），其余进游标当种子；
-            # 没未读就整段种进游标。原来种子分支的条件 `not 未读 and not 上一轮`
-            # 被上面那道「没未读就 continue」挡死，永远走不到 —— 于是一重启、
-            # 一冒出带未读的新会话，50 条历史哐哐全投进对话。
+            # 第一次见这个会话（没游标）→ 只投「未读那几条」，其余进游标当种子
             消息们, 数 = 私信.会话消息(self.cookie, talker, session_type,
                                        size=max(20, min(未读 or 20, 50)))
             if not 消息们:
                 continue
             最大seq = max(int(x.get("msg_seqno") or 0) for x in 消息们)
             if not 上一轮:
-                if not 未读:
-                    self._游标[talker] = 最大seq
-                    continue
                 有序 = sorted(消息们, key=lambda x: int(x.get("msg_seqno") or 0))
                 新 = 有序[-未读:] if 未读 < len(有序) else 有序
             else:

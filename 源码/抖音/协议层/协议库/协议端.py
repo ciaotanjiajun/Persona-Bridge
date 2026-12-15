@@ -196,7 +196,7 @@ class 协议端(OneBot端, 轮询骨架):
 
     """一个抖音号 = 一个进程 = 一个 OneBot 端点（跟 QQ / 哔哩哔哩同构）。"""
 
-    # 12 事件里的 self.platform。机器人那边靠它分平台，不能标成 qq。
+    # 协议端事件里的平台标记用这个。机器人那边靠它分平台，不能标成 qq。
     平台 = "douyin"
     # 心跳事件里的「平台」用中文名；轮询骨架的失败类是自家 私信.失败
     平台名 = "抖音"
@@ -207,17 +207,14 @@ class 协议端(OneBot端, 轮询骨架):
         self.配置 = 配置
         self.uin = str(配置.get("uin") or os.path.basename(账号目录))
         self.投递地址 = str(配置.get("投递") or "").strip()
-        self.协议版本 = str(配置.get("协议版本") or OneBot端.协议版本).strip() or "12"
         self.轮询秒 = max(5.0, float(配置.get("轮询秒") or 15))
         self._停 = threading.Event()
         self._运行目录 = os.path.join(账号目录, "运行时")
         self._游标路径 = os.path.join(self._运行目录, "私信游标.json")
-        self._昵称路径 = os.path.join(self._运行目录, "私信昵称.json")
         self._消息路径 = os.path.join(self._运行目录, "私信消息.json")
         self._群名路径 = os.path.join(self._运行目录, "群名.json")
         self._群成员路径 = os.path.join(self._运行目录, "群成员.json")
         self._游标 = _读json(self._游标路径, {})       # conv_id → 已投到的毫秒
-        self._昵称 = _读json(self._昵称路径, {})
         self._消息 = _读json(self._消息路径, {})       # message_id → {conv, uid, 文字, at}
         self._名片 = 名片.读名片(账号目录)             # uid → {昵称, sec_uid}（名片.py 刷的）
         self._名片时刻 = 0.0
@@ -272,17 +269,16 @@ class 协议端(OneBot端, 轮询骨架):
         return self.自己
 
     def _昵称查(self, uid):
-        """这个人叫什么。三档，从前到后：
+        """这个人叫什么。只查 `名片.py` 刷出来的名片表：
 
-        ① `名片.py` 刷出来的名片表（真昵称，同时带 sec_uid —— 发私信要点人，靠的就是它）
-        ② 人手填的 `运行时/私信昵称.json`（没跑名片.py 时的兜底）
-        ③ 都没有就返回空串 —— **不拿 uid 当昵称装作认识**，投出去时调用方会退回 uid
+        名片表带真昵称（同时带 sec_uid —— 发私信要点人，靠的就是它）；
+        没有就返回空串 —— **不拿 uid 当昵称装作认识**，投出去时调用方会退回 uid。
         """
         键 = str(uid or "")
         卡 = self._名片.get(键)
         if isinstance(卡, dict) and 卡.get("昵称"):
             return str(卡["昵称"])
-        return self._昵称.get(键) or ""
+        return ""
 
     def 重读名片(self, 最短间隔=30.0):
         """名片表是**别的进程**（名片.py）写的，这里按需重读，人刷完不用重启协议端。"""
@@ -416,7 +412,7 @@ class 协议端(OneBot端, 轮询骨架):
     def _群里的名(self, 群, uid):
         """uid → 这个人在**群里**叫什么。三档，都拿不到就回空（调用方退回纯文字 @）。
 
-        ① 名片表 / 手填的私信昵称（同一个人发过私信就有）
+        ① 名片表（真昵称，同时带 sec_uid —— 发私信要点人，靠的就是它）
         ② 群名册里的 sec_uid → 名片.查名片（profile/other）→ 昵称，顺手记进名片表
         """
         uid = str(uid or "")
@@ -433,12 +429,7 @@ class 协议端(OneBot端, 轮询骨架):
             return ""
         名 = str((卡 or {}).get("昵称") or "")
         if 名:
-            self._昵称[uid] = 名
             self._名片[uid] = {"昵称": 名, "sec_uid": sec}
-            try:
-                _写json(self._昵称路径, self._昵称)
-            except Exception:                                # noqa: BLE001
-                pass
         return 名
 
     def _拆提到(self, 原话):
