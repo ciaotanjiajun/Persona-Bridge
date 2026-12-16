@@ -86,6 +86,24 @@ class 钩子:
         """后台线程从 recv.sock 收帧并分发（上行 → 回调；应答 → 缓存）。"""
         self._收包线程 = threading.Thread(target=self._收包跑, daemon=True)
         self._收包线程.start()
+        # 载荷 pipe.rs 每处理一个 op=2 发包，会在同一条 control 连接回写 op=3 确认帧。
+        # 这里只写不读的话确认帧会堆在 QQ 侧 Send-Q，满 213KB 后载荷服务线程阻塞 →
+        # 能收不能发（12-15 20:07、12-16 06:25 两次事故）。必须起线程读掉。
+        threading.Thread(target=self._清确认跑, daemon=True, name="钩子确认").start()
+
+    def _清确认跑(self):
+        """读掉 control.sock 上的 op=3 发包确认帧（status=0 真发出 / -1 没发出去）。"""
+        while not self._停:
+            if not self.帧会话.已连接():
+                time.sleep(0.1)
+                continue
+            try:
+                self.帧会话.接收(用recv=False)
+            except Exception:                             # noqa: BLE001
+                if self._停:
+                    break
+                time.sleep(0.05)
+                continue
 
     def _处理帧(self, f):
         cmd = f.命令名()
