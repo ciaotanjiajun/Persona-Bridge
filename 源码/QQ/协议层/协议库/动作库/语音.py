@@ -12,7 +12,12 @@ import sys
 import 造
 
 # pilk（Python silk 库）—— A1：语音编解码直接 Python 调它
-sys.path.insert(0, "/home/Rinagi/Downloads/Bot/连接/QQ/宿主层/依赖库")
+# 依赖库在 QQ/宿主层/依赖库（A1 重构后搬进 源码/QQ/…；写死旧路径 连接/QQ/… 时
+# import 永远失败 → pilk=None → 所有语音转码都回 1500「pilk 语音库没加载」）
+_依赖库 = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..",
+                                      "宿主层", "依赖库"))
+if _依赖库 not in sys.path:
+    sys.path.insert(0, _依赖库)
 try:
     import pilk  # noqa: E402
 except Exception:                                               # noqa: BLE001
@@ -28,11 +33,16 @@ def _错(码, 话, data=None):
 
 
 def _本地音频路径(名):
-    """从 file/md5 推本地语音路径（QQ 收下落盘的语音）。"""
-    候选 = [
-        os.path.join("/home/Rinagi/Downloads/Bot/连接/账号/QQ", "语音", 名),
-        名,
-    ]
+    """从 file/md5 找本地语音（QQ 收下落盘的语音在 nt_data/Ptt/<月>/Ori/<md5>.amr）。"""
+    名 = str(名 or "").strip()
+    if not 名:
+        return ""
+    候选 = [名]
+    基 = os.path.splitext(os.path.basename(名))[0].lower()
+    if len(基) == 32 and all(c in "0123456789abcdef" for c in 基):
+        import glob
+        候选[:0] = sorted(glob.glob(os.path.expanduser(
+            "~/.config/QQ/nt_qq_*/nt_data/Ptt/*/Ori/" + 基 + "*")))
     for 路 in 候选:
         if 路 and os.path.exists(路):
             return 路

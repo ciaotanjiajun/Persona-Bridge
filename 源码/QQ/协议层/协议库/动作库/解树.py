@@ -14,6 +14,28 @@ Rust 的「解包」原语把 protobuf 字节解成：
 """
 
 import binascii
+import glob
+import os
+
+
+# QQ 语音/视频在本机缓存里的落盘位置（nt_qq_*/nt_data/Ptt、nt_data/Video）。
+# 2026-12-16 查到的坑：语音在这套元素里也是 commonElem(48) 的「图片」形状，
+# 文件名是 <md5>.amr；不进这里找就只能当图片去 get_image（必失败）。
+_QQ缓存 = os.path.expanduser("~/.config/QQ/nt_qq_*/nt_data")
+
+音频后缀 = (".amr", ".silk", ".slk")
+视频后缀 = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv", ".m4v")
+
+
+def _本机缓存地址(子目录, 名, 后缀们):
+    """按 md5 文件名去 QQ 本机缓存找语音/视频，找到了回 file:// 绝对路径，找不到回空串。"""
+    基 = os.path.splitext(os.path.basename(str(名 or "")))[0].lower()
+    if len(基) != 32 or any(c not in "0123456789abcdef" for c in 基):
+        return ""
+    for 路 in glob.glob(os.path.join(_QQ缓存, 子目录, "*", "*", 基 + "*")):
+        if os.path.isfile(路) and os.path.splitext(路)[1].lower() in 后缀们:
+            return "file://" + os.path.realpath(路)
+    return ""
 
 
 def _读varint(buf, i):
@@ -259,6 +281,20 @@ def 解图片(体树, 场景=0):
     rkey = 缓存键 or _路串(m, [2, 2, 1, 11, 30])
     子类 = _路数(m, [2, 2, 1, 1])
     摘要 = _路串(m, [2, 2, 1, 2]) or ("[动画表情]" if 子类 == 1 else "[图片]")
+    # 语音/视频在这套元素里也是 commonElem(48)+MsgInfo，只是后缀不同：
+    #   <md5>.amr → 语音（去 get_image 查图片缓存必失败，还刷「取图片失败」日志）
+    #   <md5>.mp4 → 视频
+    # 按后缀分开交出去；本机缓存有文件就把 file:// 路径带上（机器端直接读）。
+    后缀 = os.path.splitext(os.path.basename(文件名))[1].lower()
+    if 后缀 in 音频后缀:
+        return {"类型": "record", "fileName": 文件名,
+                "md5": os.path.splitext(os.path.basename(文件名))[0].lower(),
+                "fileSize": _路数(m, [2, 1, 1, 1, 1]),
+                "url": _本机缓存地址("Ptt", 文件名, 音频后缀)}
+    if 后缀 in 视频后缀:
+        return {"类型": "video", "fileName": 文件名,
+                "md5": os.path.splitext(os.path.basename(文件名))[0].lower(),
+                "url": _本机缓存地址("Video", 文件名, 视频后缀)}
     return {
         "类型": "图片",
         "url": ("https://%s%s&spec=0%s" % (域名, 路径, rkey)) if (能拼链 and rkey) else "",
@@ -789,7 +825,13 @@ def 片段转文本(p):
                        ("duration", "duration"), ("fileSize", "size")):
             if p.get(键) is not None:
                 尾 += ",%s=%s" % (cq, p[键])
+        # 本机缓存里找得到就带上 file:// 路径（机器端 collect_records 直接读它）
+        if p.get("url"):
+            尾 += ",url=%s" % p["url"]
         return "[CQ:record,file=%s%s]" % (p.get("fileName") or "voice.silk", 尾)
+    if 类 == "video":
+        return "[CQ:video,file=%s%s]" % (p.get("fileName") or "video.mp4",
+                                        (",url=%s" % p["url"]) if p.get("url") else "")
     return ""
 
 
