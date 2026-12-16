@@ -159,8 +159,47 @@ def 测_无元数据消息():
     是(附.取字段(6) is None, "没 metadata 不得带 field6")
 
 
+def 测_私聊直链():
+    """0xe37_1200 直链：field99999 要 4 字节魔数（全 0 服务端 [oidb] time out 154）；
+    回包要剥信封 #4→#14→#30 取 server/port/url（照 NRM get-private-file-url.ts）。"""
+    import 高速通道
+
+    class _假原:
+        def __init__(self):
+            self.参 = None
+
+        def 调(self, 名, 参=None):
+            参 = 参 or {}
+            if 名 == "取自己账号":
+                return 1508472365
+            if 名 == "取uid":
+                return "u_self"
+            if 名 == "发包":
+                self.参 = 参
+                结果 = 造.拼(造.字节段(20, 文本="10.1.2.3"), 造.变长(40, 80),
+                            造.字节段(50, 文本="/x?y=1"))
+                里 = 造.拼(造.字节段(20, 文本="ok"), 造.字节段(30, 数据=结果))
+                正文 = 造.拼(造.字节段(14, 数据=里))
+                return {"业务码": 0, "正文_hex": 正文.hex(), "文案": ""}
+            raise AssertionError("没料到原语调 %s" % 名)
+
+    假 = _假原()
+    r = 高速通道.私聊文件直链(假, {"file_id": "uuid-1", "file_hash": "hash-1"})
+    是(r.get("status") == "ok", "直链失败: %s" % r.get("message"))
+    是(r["data"]["url"] == "http://10.1.2.3:80/x?y=1&isthumb=0",
+       "直链拼错: %s" % r["data"]["url"])
+    是(假.参.get("裸") is False, "要剥 OidbBase 信封，裸=False")
+    外 = _树(假.参["body_hex"])
+    体 = _子树(外, 4)
+    是(体.取bytes_hex(99999) == "c0852c01", "field99999 不是魔数 c0852c01")
+    内 = _子树(体, 14)
+    是(内.取string(10) == "u_self" and 内.取string(20) == "uuid-1" and 内.取varint(30) == 2,
+       "直链 body 10/20/30 错")
+    是(内.取string(60) == "hash-1" and (内.取varint(601) or 0) == 0, "直链 body 60/601 错")
+
+
 if __name__ == "__main__":
-    for 名 in (测_上传申请, 测_收尾, 测_私聊扩展, 测_文件消息, 测_无元数据消息):
+    for 名 in (测_上传申请, 测_收尾, 测_私聊扩展, 测_文件消息, 测_无元数据消息, 测_私聊直链):
         try:
             名.__call__()
             print("✓ %s" % 名.__name__)

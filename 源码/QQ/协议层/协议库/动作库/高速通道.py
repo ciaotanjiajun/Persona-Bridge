@@ -419,8 +419,17 @@ def 图片申请上传(原, params):
                "上传主机": 解析["上传主机"], "图元素_hex": 解析["图元素"]})
 
 
+# 0xe37_1200 的 field99999 要带 4 字节魔数（全 0 会 [oidb] time out，业务码 154）——
+# 照 NotRainMeow get-private-file-url.ts，跟 Lagrange 同常量。
+_私聊直链魔数 = bytes([0xC0, 0x85, 0x2C, 0x01])
+
+
 def 私聊文件直链(原, params):
-    """get_private_file_url —— 0xe37_1200 私聊文件直链。"""
+    """get_private_file_url —— 0xe37_1200 私聊文件直链。
+
+    回包信封：OidbBase #4 正文 → #14 body{20: state, 30: result{20: server, 40: port, 50: url}}
+    （2026-12-16 真机抓包核对：修了 field99999 魔数 + 改剥信封，#4→#14→#30 逐层取）。
+    """
     文件id = (params.get("file_id") or params.get("file") or "").strip()
     哈希 = (params.get("file_hash") or params.get("hash") or "").strip()
     if not 文件id:
@@ -435,25 +444,17 @@ def 私聊文件直链(原, params):
     内 += 造.变长(601, 0)
     体 = (造.变长(1, 1200) + 造.变长(2, 1) + 造.字节段(14, 数据=内)
           + 造.变长(101, 3) + 造.变长(102, 103) + 造.变长(200, 1)
-          + 造.字节段(99999, 数据=bytes([0, 0, 0, 0])))
+          + 造.字节段(99999, 数据=_私聊直链魔数))
     _包 = 造.构造Oidb(3639, 1200, 体, 0)
-    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0, "裸": True})
+    r = 原.调("发包", {"cmd": _包["cmd"], "body_hex": _包["body_hex"], "超时": 8.0, "裸": False})
     if r.get("业务码", 0) != 0:
-        return _错(r.get("业务码", 1), "私聊直链被拒（业务码=%s）" % r.get("业务码"))
+        return _错(r.get("业务码", 1), "私聊直链被拒：%s" % (r.get("文案") or ""))
     根 = 造.解包(r.get("正文_hex", ""))
-    服务端, 端口, 路径 = "", 0, ""
-    for f in 根.全部字段():
-        if f.get("字段号") != 14 or f.get("类型") not in ("bytes", "msg"):
-            continue
-        里 = 造.解包(f.get("值") or "")
-        for g in (里.全部字段() if 里 else []):
-            if g.get("字段号") != 30:
-                continue
-            结果 = 造.解包(g.get("值") or "")
-            if 结果:
-                服务端 = 结果.取string(20) or ""
-                端口 = 结果.取varint(40) or 0
-                路径 = 结果.取string(50) or ""
+    里 = 根.取子(14) if 根 else None
+    结果 = 里.取子(30) if 里 else None
+    服务端 = (结果.取string(20) or "") if 结果 else ""
+    端口 = (结果.取varint(40) or 0) if 结果 else 0
+    路径 = (结果.取string(50) or "") if 结果 else ""
     if not 服务端 or not 端口 or not 路径:
         return _错(1500, "回包缺 server/port/url")
     return _好({"url": "http://%s:%s%s&isthumb=0" % (服务端, 端口, 路径)})
