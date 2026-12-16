@@ -13,6 +13,7 @@
 # 本层直接产出/消费字节（bytes），拼好喂 发包；解包走 解树.py 的 线消息树。
 
 import struct
+import time
 
 # 常用命令名（照 message_builder.rs 的常量，别改错大小写）
 命令名 = "MessageSvc.PbSendMsg"
@@ -649,9 +650,27 @@ def 编码段(段):
         文 = 字节段(1, 文本="@" + 名 + " ") + 字节段(12, 数据=m12)
         return 字节段(1, 数据=文)
     if 类 == "reply":
+        # 引用段 Elem45 = SourceMsg（照 Lagrange ReplyEntity.Build 与 SourceMsg 字段表）：
+        #   1: origSeqs  ← **群序号 message_seq**（小号，如 898984），不是 message_id！
+        #   2: senderUin（0）/ 4: flag（0 = 客户端按 8 的 SourceMsgId 自己拉原消息）
+        #   3: time（当前时间）
+        #   8: pbReserve = SourceMsgResvAttr{ 2: oriMsgType=2, 3: sourceMsgId=message_id, 6: senderUid }
+        # 2026-12-16 之前只写了 1 且塞的是 message_id（几十亿的 msgId）→ 客户端找不到原消息，
+        # 引用块显示成「自己 · 1970/01/01 08:00 · 自己的上一句」（用户 17:47 截图报「引用出问题了」）。
+        seq = str(数据.get("seq") or "")
         idv = str(数据.get("id") or "")
-        seq = int(idv) if idv.isdigit() else 0
-        return 字节段(45, 数据=变长(1, seq))
+        if not seq.isdigit():
+            seq = idv                     # 老调用点只给 id：退回旧行为（至少不报错）
+        uid = str(数据.get("uid") or "")
+        内 = 变长(1, int(seq) if seq.isdigit() else 0) + 变长(3, int(time.time()))
+        if idv.isdigit() or uid:
+            保 = 变长(2, 2)
+            if idv.isdigit():
+                保 += 变长(3, int(idv))
+            if uid:
+                保 += 字节段(6, 文本=uid)
+            内 += 字节段(8, 数据=保)
+        return 字节段(45, 数据=内)
     if 类 == "custom_face":
         md5_hex = str(数据.get("md5") or "")
         if not md5_hex:
