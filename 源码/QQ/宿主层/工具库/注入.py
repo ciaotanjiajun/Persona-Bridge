@@ -173,6 +173,22 @@ def _载荷在跑(pid):
                                        "mojo.%d.recv.sock" % pid)))
 
 
+def _等载荷在跑(pid, 超时=8.0):
+    """等载荷把 socket 开出来再判死。
+
+    注入器返回后 socket 要 ~1 秒才出现（2026-12-16 真机实测；教训 12）。
+    以前注入完立刻判，刚重启 QQ 后必报「通道没出现」假失败（命令行 rc=1、
+    控制台「注入」也弹失败）——其实载荷已经好了。
+    """
+    截止 = time.monotonic() + 超时
+    while True:
+        if _载荷在跑(pid):
+            return True
+        if time.monotonic() >= 截止:
+            return False
+        time.sleep(0.25)
+
+
 def _运行时目录(pid):
     """这个 pid 的载荷运行时目录：找它自己的 control socket，找不到再猜。"""
     命中 = glob.glob(os.path.join(RUNTIME_BASE, "*", "mojo.%d.control.sock" % int(pid)))
@@ -438,7 +454,7 @@ def 处理一个(进程):
     # 注入器说成功不等于载荷真起来了：槽位被另一份占着、序言对不上、
     # 或者 dx 里那份 .so 根本没跑构造函数，都可能在"成功"之后安静地什么都不发生。
     # 判据只认通道：socket 出来了才算活（跟控制台的「在跑」是同一个判据）。
-    if not _载荷在跑(进程["pid"]):
+    if not _等载荷在跑(进程["pid"]):
         raise RuntimeError("注入没生效 | 通道没出现（槽位被另一份载荷占着？钩子序言不符？）\n" +
                            (_载荷日志尾巴(进程["pid"]) or "（载荷日志没内容）"))
 
@@ -536,7 +552,7 @@ def 启动(pid):
     输出 = ((完成.stdout or "") + (完成.stderr or "")).strip()
     if 完成.returncode != 0:
         raise RuntimeError("启动失败 | %d\n%s" % (完成.returncode, 输出))
-    if not _载荷在跑(pid):
+    if not _等载荷在跑(pid):
         raise RuntimeError("启动没生效 | 通道没出现（多半是槽位被另一份载荷占着）\n%s\n%s\n"
                            "如果日志里写着「这份载荷停止过 · 不再热启动」，"
                            "说明进程里是旧版载荷：换一份内容不同的新载荷再注入"
