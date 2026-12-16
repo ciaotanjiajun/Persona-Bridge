@@ -339,57 +339,65 @@ def 构造图片上传请求(图, 群号, 对方uid, 语音=False, 时长=0, 秒
 def 解析上传回包(正文):
     """解 NTV2 上传回包（OidbBase 包装）：秒传命中 / uKey / 上传主机 / 图片元素。
 
-    真机实测回包结构（2026-12-13 对包）：
-        根.1=cmd 4549 · 根.2=subcmd 100 · 根.4 = 正文
-        正文.1 = 结果块（.1.1.3="success"）
-        正文.2 = 上传详情：
-            .2.2 图大小 · .2.3 服务器(repeated) · .2.4 凭证(repeated)
-            .2.6 = 图片元素块（.2.6.1 = customFace 主体，塞进消息的就是 .2.6 字节）
-            .2.8 = 上传凭证（.2.8.29.30 = &rkey= 下载凭证）
-        旧实现找 根.2 / .8，字段号层级偏了 → 解不出图元素（2026-12-13 修）。
+    真机实测回包结构（2026-12-16 对包复核）：
+        根.1=cmd 4548 · 根.2=subcmd 100 · 根.4 = 正文
+        正文.1 = respHead（.1.1.3="success"）
+        正文.2 = upload：
+            .2.1 uKey(str) · .2.2 uKeyTtl · .2.3 ipv4s repeated{1 outIp,2 outPort}
+            .2.6 = msgInfo{1: msgInfoBody repeated, 2: extBizInfo}（塞进消息的就是这段）
+            .2.11 domain
+        **秒传命中 = uKey 为空**（照 NRM pipeline：uKey 非空 = 服务端给了上传会话，
+        必须 highway 传字节；以前按「有 .2.6 就算秒传」把上传跳了 → 图发出去 404）。
     """
     根 = 造.解包(正文.hex() if isinstance(正文, (bytes, bytearray)) else 正文 or "")
-    # 先剥 OidbBase：正文在 根.字段4（.4），拿不到就当根已是正文
-    正文树 = None
-    for f in 根.全部字段():
-        if f.get("字段号") == 4 and f.get("类型") in ("bytes", "msg"):
-            正文树 = 造.解包(f.get("值") or "")
-            break
-    if 正文树 is None:
-        正文树 = 根
-    # 上传详情在 正文.字段2
-    上传 = None
-    for f in 正文树.全部字段():
-        if f.get("字段号") == 2 and f.get("类型") in ("bytes", "msg"):
-            上传 = 造.解包(f.get("值") or "")
-            break
-    秒传命中 = False
+    正文树 = 根.取子(4) or 根
+    上传 = 正文树.取子(2)
     uKey = ""
+    uKeyTtl = 0
     主机们 = []
     图元素 = ""
-    rkey = ""
+    msgInfoBody = []
+    fileUuid = ""
+    domain = ""
     if 上传:
-        for f in 上传.全部字段():
-            号 = f.get("字段号")
-            if 号 == 3:                      # 服务器列表（repeated）
-                h = 造.解包(f.get("值") or "")
-                if h:
-                    址 = h.取string(1) or ""
-                    口 = h.取varint(2) or 0
-                    if 址:
-                        主机们.append({"址": 址, "port": 口})
-            elif 号 == 4:                    # 上传凭证（repeated），.4.1 里含 uKey
-                h = 造.解包(f.get("值") or "")
-                if h:
-                    uKey = uKey or (h.取bytes_hex(1) or "")
-            elif 号 == 6:                    # 图片元素块（塞进消息的就是这个的字节）
-                图元素 = f.get("值") or ""
-                秒传命中 = True              # 服务端给了图元素 = 图已就绪（秒传/已传）
-            elif 号 == 8:                    # 上传凭证块，.8.29.30 = rkey
-                h = 造.解包(f.get("值") or "")
-                if h:
-                    rkey = h.取string(30) or rkey
-    return {"秒传命中": 秒传命中, "uKey": uKey, "上传主机": 主机们, "图元素": 图元素}
+        uKey = 上传.取string(1) or ""
+        uKeyTtl = 上传.取varint(2) or 0
+        for x in 上传.重复(3):
+            ip = x.取varint(1) or 0
+            口 = x.取varint(2) or 0
+            if ip and 口:
+                主机们.append({"ip": 小端点分(ip), "port": 口})
+        图元素 = 上传.取bytes_hex(6) or ""
+        domain = 上传.取string(11) or ""
+        if 图元素:
+            mi = 造.解包(图元素)
+            msgInfoBody = [f.get("值") for f in mi.全部字段() if f.get("字段号") == 1]
+            首 = mi.取子(1)
+            if 首:
+                idx = 首.取子(1)
+                if idx:
+                    fileUuid = idx.取string(2) or ""
+    return {"秒传命中": not uKey, "uKey": uKey, "uKeyTtl": uKeyTtl,
+            "上传主机": 主机们, "图元素": 图元素, "msgInfoBody": msgInfoBody,
+            "fileUuid": fileUuid, "domain": domain}
+
+
+def 构造图片上传扩展(uKey, 主机们, msgInfoBody, sha1, fileUuid):
+    """NTV2RichMediaHighwayExt（照 NRM buildHighwayExtend）：
+    1 fileUuid · 2 uKey · 5 network{1: ipv4s[{1: domain{1:isEnable,2:ip}, 2: port}]}
+    · 6 msgInfoBody repeated（原样） · 10 blockSize=1MiB · 11 hash{1: sha1}。
+    """
+    网 = b""
+    for x in 主机们 or []:
+        域 = 造.变长(1, 1) + 造.字节段(2, 文本=x.get("ip") or "")
+        网 += 造.字节段(1, 数据=造.拼(造.字节段(1, 数据=域),
+                                     造.变长(2, x.get("port") or 0)))
+    体 = 造.字节段(1, 文本=fileUuid) + 造.字节段(2, 文本=uKey) + 造.字节段(5, 数据=网)
+    for b in msgInfoBody or []:
+        体 += 造.字节段(6, 数据=b)
+    体 += 造.变长(10, 1024 * 1024)
+    体 += 造.字节段(11, 数据=造.字节段(1, 数据=sha1))
+    return 体
 
 
 def 图片申请上传(原, params):

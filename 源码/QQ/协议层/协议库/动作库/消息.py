@@ -63,12 +63,20 @@ def _图片元素(原, 段, 群号, 对方uid):
     if not 图元素:
         raise ValueError("上传回包没给图元素")
     if not 解析.get("秒传命中"):
-        try:
-            with open(路, "rb") as f:
-                _数据 = f.read()
-            _ok, _err = 高速通道.分片上传(原, _数据, 命令号)
-        except Exception:                                    # noqa: BLE001
-            pass
+        # uKey 非空 = 服务端给了上传会话，必须 highway 传字节（不传 = 图 404）
+        with open(路, "rb") as f:
+            _数据 = f.read()
+        _扩展 = 高速通道.构造图片上传扩展(解析.get("uKey") or "",
+                                          解析.get("上传主机") or [],
+                                         解析.get("msgInfoBody") or [],
+                                         图.get("sha1") or b"",
+                                         解析.get("fileUuid") or "")
+        # highway commandId：群图 1004 / 私聊图 1003（NRM GROUP_IMAGE_CMD_ID / PRIVATE_IMAGE_CMD_ID；
+        # 0x11c4/0x11c5 只是 OIDB 申请命令号，不是 highway 命令号，传错回 errorCode=68）
+        _ok, _结果 = 高速通道.分片上传(原, _数据, 1004 if 群号 else 1003, 扩展=_扩展,
+                                      分块大小=1024 * 1024)
+        if not _ok:
+            raise ValueError("图片上传失败：%s" % _结果)
     # 照 NRM makeImageElem：发图 = Elem{ commonElem: pb<53>{ serviceType:48, pbElem:图元素, businessType:群20/私10 } }
     # 解树.解图片 读的是 commonElem 号==53/f1=48 —— 发收对齐，QQ 才渲染成图而非乱码字节。
     _业务 = 20 if 群号 else 10
