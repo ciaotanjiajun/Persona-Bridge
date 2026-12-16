@@ -7,6 +7,7 @@
 """
 
 import json as _json
+import re as _re
 import urllib.parse
 
 
@@ -26,6 +27,7 @@ _WEB_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 删除口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_delete_v6"
 点赞口 = "https://h5.qzone.qq.com/proxy/domain/w.qzone.qq.com/cgi-bin/likes"
 评论口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_re_feeds"
+回复口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_addreply_ugc"
 详情口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
 改口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_update"
 列表口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6"
@@ -63,24 +65,46 @@ def _urlenc_join(参):
 
 
 def _解析qzone(回, 文本=""):
-    """解 Qzone CGI 回包：可能是纯 JSON 或 JSONP（_preloadCallback(...)）。
+    """解 Qzone CGI 回包：纯 JSON / JSONP / format=fs 的 HTML 回调（照 NRM parseQzoneJson 三步）。
 
-    NRM qzone.ts parseQzoneJson：JSONP 包一层回调，剥掉拿里面的对象。HTML 报错页当空。
+    真机回包（2026-12-16 任务100 抓的 emotion_cgi_addreply_ugc format=fs）长这样：
+      <html><body><script> var cb;try{document.domain="h5.qzone.qq.com";
+      cb=frameElement.callback;}catch(e){...} frameElement.callback({"code":0,...}); </script></body></html>
+    HTML 里的 try{} 会让「第一个 { 到最后一个 }」切出 JS 而不是 JSON，所以按 NRM 三步来：
+      1) 第一个 { 到最后一个 }（纯 JSON / JSONP）
+      2) `back({` 到最后的 `})`（回调套壳）
+      3) 最后一个 `back(` 到它后面的 `);`，再取里面第一个 { 到最后一个 }
+    三步都不成才当空（HTML 报错页）。
     """
     if isinstance(回, dict) and 回:
         return 回
     t = (文本 or "").strip()
     if not t:
         return {}
-    # JSONP：_preloadCallback( {...} ) 或 callback( {...} )
-    import re as _re
-    m = _re.search(r"[A-Za-z_$][\w$]*\s*\((.*)\)\s*;?\s*$", t, _re.S)
-    if m:
-        t = m.group(1).strip()
-    try:
-        return _json.loads(t)
-    except Exception:                                            # noqa: BLE001
-        return {}
+    头, 尾 = t.find("{"), t.rfind("}")
+    if 头 >= 0 and 尾 > 头:
+        try:
+            return _json.loads(t[头:尾 + 1])
+        except Exception:                                        # noqa: BLE001
+            pass
+    起, 止 = t.find("back({"), t.rfind("})")
+    if 起 >= 0 and 止 > 起:
+        try:
+            return _json.loads(t[起 + 5:止 + 1])
+        except Exception:                                        # noqa: BLE001
+            pass
+    起 = t.rfind("back(")
+    if 起 >= 0:
+        止 = t.find(");", 起)
+        if 止 > 起:
+            内 = t[起 + 5:止].strip()
+            头, 尾 = 内.find("{"), 内.rfind("}")
+            if 头 >= 0 and 尾 > 头:
+                try:
+                    return _json.loads(内[头:尾 + 1])
+                except Exception:                                # noqa: BLE001
+                    pass
+    return {}
 
 
 def _请求头(凭据, uin=None, 来源=None):
@@ -102,6 +126,12 @@ def _带令牌(口, bkn):
 
 def _表单(体):
     return "&".join("%s=%s" % (_urlenc(k), _urlenc(v)) for k, v in 体.items())
+
+
+def _点名转义(名):
+    """楼中楼点名转义（照 NRM qzone.ts replyQzoneComment：web 编辑器的点名编码，
+    不是 HTML/URL 编码——`%`→`%25`、`,`→`C`、`}`→`%7D`，顺序不能换）。"""
+    return str(名).replace("%", "%25").replace(",", "C").replace("}", "%7D")
 
 
 def 发说说(原, params):
@@ -196,6 +226,16 @@ def 评说说(原, params):
     topicId = `<说说主人uin>_<tid>__1`，uin=评论者（自己）、hostUin=说说主人（NRM 在 3 个
     社区实现上核对过，没写反）。成功判据 code 与 subcode 都是 0；回包不给 comment id
     不算失败（字段名在 commentid / commentId 之间摇摆）。
+
+    **楼中楼回复**：同时给 `comment_id` + `comment_uin`（一级父评论的 id 与作者）就走
+    `emotion_cgi_addreply_ugc`（NRM replyQzoneComment，照 qzone 网页评论模块
+    viewModel_3.0_common.js ReplyViewModel.post）：
+      topicId=`<主人>_<tid>`（**不带** `__1`）· commentId/commentUin=父评论 · uin=自己 ·
+      hostuin=自己 · hostUin=说说主人 · format=fs
+    再给 `reply_uin` + `reply_name` 就在正文前带网页编辑器的点名串
+    `@{uin:X,nick:N,auto:1} `（点名对象是楼中楼里某位评论者，父评论仍是一级那条）。
+    回复回包比一级评论严：必须是带整数 code 的 JSON，且 `data.id` 要给（不给就报错并提示
+    先核对是否已落，不许拿父编号冒充新回复 id）。
     """
     tid = str(params.get("tid") or params.get("id") or "").strip()
     内容 = str(params.get("content") or "").strip()
@@ -221,6 +261,70 @@ def 评说说(原, params):
         if 主人号 <= 0:
             return _错(1400, "target_uin 要是正的 QQ 号：%r" % (原主人,))
         主人 = str(主人号)
+    # —— 楼中楼回复（comment_id + comment_uin 一起给；NRM comment_qzone 契约）——
+    父评 = params.get("comment_id")
+    父作者 = params.get("comment_uin")
+    if (父评 is None) != (父作者 is None):
+        return _错(1400, "comment_id 和 comment_uin 要一起给")
+    if 父评 is not None:
+        父评号 = str(父评).strip()
+        if not 父评号:
+            return _错(1400, "comment_id 不能是空的")
+        try:
+            父号 = int(str(父作者).strip())
+        except (TypeError, ValueError):
+            return _错(1400, "comment_uin 要是 QQ 号：%r" % (父作者,))
+        if 父号 <= 0:
+            return _错(1400, "comment_uin 要是正的 QQ 号：%r" % (父作者,))
+        点号 = params.get("reply_uin")
+        点名 = params.get("reply_name")
+        if (点号 is None) != (点名 is None):
+            return _错(1400, "reply_uin 和 reply_name 要一起给")
+        正文 = 内容
+        if 点号 is not None:
+            try:
+                点号 = int(str(点号).strip())
+            except (TypeError, ValueError):
+                return _错(1400, "reply_uin 要是 QQ 号：%r" % (params.get("reply_uin"),))
+            if 点号 <= 0:
+                return _错(1400, "reply_uin 要是正的 QQ 号：%r" % (params.get("reply_uin"),))
+            点名 = str(点名).strip()
+            if not 点名:
+                return _错(1400, "reply_name 不能是空的")
+            # 网页编辑器的点名串（不是 HTML/URL 编码），父评论仍是一级那条
+            正文 = "@{uin:%d,nick:%s,auto:1} %s" % (点号, _点名转义(点名), 内容)
+        体 = {
+            "uin": uin, "hostUin": 主人, "hostuin": uin,
+            "topicId": "%s_%s" % (主人, tid),      # 楼中楼不带 __1（NRM 明确）
+            "commentId": 父评号, "commentUin": str(父号),
+            "content": 正文,
+            "inCharset": "utf-8", "outCharset": "utf-8",
+            "ref": "", "code_version": "1", "format": "json",
+            "qzreferrer": "https://user.qzone.qq.com/%s" % 主人,
+        }
+        r = 原.调("取网页", {"址": _带令牌(回复口, bkn), "体": _表单(体),
+                             "头": _请求头(凭据, uin), "超时": 20})
+        if r.get("码") != 200:
+            return _错(1500, "回复被拒：HTTP %s" % r.get("码"))
+        回 = r.get("数据") or {}
+        if 回.get("_原文") is not None:
+            return _错(1500, "回复回包不是 JSON：%s" % 回.get("_原文"))
+        码 = 回.get("code")
+        if isinstance(码, bool) or not isinstance(码, int):
+            return _错(1500, "回复回包没给整数 code（先核对是否已落，别重试）：%r" % (回,))
+        子码 = 回.get("subcode")
+        if 子码 is not None and (isinstance(子码, bool) or not isinstance(子码, int)):
+            return _错(1500, "回复回包 subcode 不是整数（先核对是否已落，别重试）：%r" % (回,))
+        if 码 != 0 or (子码 or 0) != 0:
+            return _错(码 or 子码, "回复被拒：code=%s subcode=%s %s"
+                       % (码, 子码 or 0, 回.get("message") or ""))
+        数据 = 回.get("data")
+        新号 = 数据.get("id") if isinstance(数据, dict) else None
+        if not ((isinstance(新号, str) and 新号.strip()) or
+                (isinstance(新号, int) and not isinstance(新号, bool) and 新号 >= 0)):
+            return _错(1500, "回复被接收但没给回复 id（先核对是否已落，别重试）")
+        return _好({"tid": tid, "target_uin": 主人, "comment_id": str(新号),
+                    "parent_comment_id": 父评号, "parent_comment_uin": 父号})
     体 = {
         "qzreferrer": "https://user.qzone.qq.com/%s" % uin,
         "inCharset": "utf-8", "outCharset": "utf-8",
@@ -304,39 +408,187 @@ def 看说说详情(原, params):
         评论数 = int(评论数 or 0)
     except (TypeError, ValueError):
         return _错(1500, "详情回包 cmtnum 不是数字：%r" % (评论数,))
+    # ugc_right = 这条说说的查看权限（1 所有人 / 4 好友 / 16 部分可见 / 64 仅自己 / 128 部分不可见），
+    # 改权限后用详情核对是否真变了（回包不给就 None，不猜）
+    权 = 回.get("ugc_right")
+    if 权 is not None:
+        try:
+            权 = int(权)
+        except (TypeError, ValueError):
+            return _错(1500, "详情回包 ugc_right 不是数字：%r" % (权,))
     return _好({"tid": tid, "content": 回.get("content") or "",
-                "comment_num": 评论数, "comments": 评论们})
+                "comment_num": 评论数, "ugc_right": 权, "comments": 评论们})
+
+
+def _重建更新体(详情, 权, 允许) -> dict:
+    """把 msgdetail_v6 的详情重建成 emotion_cgi_update 的整条提交体。
+
+    照 NRM qzone.ts buildQzoneUpdatePayload（php-qzone buildUpdatePayloadFromDetail 的逐字段移植）：
+    update 不是补丁，服务端要整条说说（正文/图片/权限）重新提交；**缺图信息就报错，不许交残缺体**
+    （任务100 真机铁证：只发 ugc_right+hostuin+tid，回 code 0 但详情里的权限一点没变）。
+    """
+    pics = 详情.get("pic")
+    pics = [] if pics is None else pics
+    if not isinstance(pics, list):
+        raise RuntimeError("详情里的 pic 不是数组")
+    if 详情.get("richtype") is not None:
+        try:
+            图类 = int(详情.get("richtype"))
+        except (TypeError, ValueError):
+            raise RuntimeError("详情里的 richtype 不是数字：%r" % (详情.get("richtype"),))
+    else:
+        图类 = 0 if not pics else 1
+    图值们, 封面们 = [], []
+    for p in pics:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("pic_id") or "")
+        if not pid:
+            continue
+        片 = pid.split(",")
+        album, lloc = (片[1] if len(片) > 1 else ""), (片[2] if len(片) > 2 else "")
+        if not album or not lloc:
+            raise RuntimeError("这张说说的图片信息拼不出来（缺 album/lloc），不提交残缺更新")
+        型 = str(p.get("pictype") or p.get("type") or 22)
+        高 = str(p.get("height") or p.get("b_height") or 0)
+        宽 = str(p.get("width") or p.get("b_width") or 0)
+        图值们.append(",%s,%s,%s,%s,%s,%s,,0,0" % (album, lloc, lloc, 型, 高, 宽))
+        for 键 in ("smallurl", "url1", "url2", "url3"):
+            址 = p.get(键)
+            if not 址:
+                continue
+            m = _re.search(r"[?&]bo=([^&#]+)", str(址))
+            if m:
+                封面们.append(urllib.parse.unquote(m.group(1)))
+                break
+    if 图类 == 1 and not 图值们:
+        raise RuntimeError("这是图片说说，但详情里没有可用的图片信息，不提交残缺更新")
+    正文 = 详情.get("content") or ""
+    段们 = [c.get("con") for c in (详情.get("conlist") or [])
+            if isinstance(c, dict) and c.get("con") is not None]
+    if 段们:
+        正文 = "".join(段们).strip()
+    子类 = 详情.get("t1_subtype")
+    if 子类 is None:
+        子类 = 详情.get("subrichtype")
+    if 子类 is None:
+        子类 = "" if not 图值们 else 1
+    同 = ",".join(封面们)
+    主人 = str(详情.get("uin") or "")
+    if not 主人:
+        raise RuntimeError("详情里没有说说主人 uin")
+    体 = {
+        "syn_tweet_verson": "1", "tid": str(详情.get("tid") or ""),
+        "paramstr": "1", "pic_template": 详情.get("pic_template") or "",
+        "richtype": str(图类),
+        "richval": "\t".join(图值们) if 图值们 else (详情.get("richval") or ""),
+        "special_url": 详情.get("special_url") or "",
+        "subrichtype": str(子类),
+        "pic_bo": ("%s\t%s" % (同, 同)) if 同 else "",
+        "con": 正文,
+        "feedversion": str(详情.get("feedversion") or 1),
+        "ver": str(详情.get("ver") or 1),
+        "ugc_right": str(权),
+        "to_sign": str(int(详情.get("to_sign") or 0)),
+        "ugcright_id": str(详情.get("ugcright_id") or 详情.get("tid") or ""),
+        "hostuin": 主人,
+        "code_version": str(详情.get("code_version") or 1),
+        "format": "fs",
+        "qzreferrer": "https://user.qzone.qq.com/%s" % 主人,
+    }
+    if 允许:
+        体["allow_uins"] = 允许
+    return 体
+
+
+def _原始详情(原, 凭据, tid):
+    """GET emotion_cgi_msgdetail_v6 的原始详情（改权限重建用；失败抛 RuntimeError）。"""
+    参 = {"tid": tid, "uin": 凭据["uin"], "t1_source": "1", "not_trunc_con": "1",
+          "need_right": "1", "not_adapt_outpic": "1", "g_tk": str(凭据["bkn"]),
+          "pos": "0", "num": "20"}
+    r = 原.调("取网页", {"址": 详情口 + "?" + _urlenc_join(参), "体": None,
+                         "头": _请求头(凭据, 凭据["uin"]), "超时": 20, "原文": True})
+    if r.get("码") != 200:
+        raise RuntimeError("详情被拒：HTTP %s" % r.get("码"))
+    回 = _解析qzone({}, r.get("原文") or "")
+    if not 回:
+        raise RuntimeError("详情回包不是 JSON：%s" % (r.get("原文") or "")[:120])
+    错码 = 回.get("code") if 回.get("code") not in (None, 0) else 回.get("subcode")
+    if 错码:
+        raise RuntimeError("详情被拒：code=%s %s"
+                           % (错码, 回.get("message") or 回.get("msg") or ""))
+    if str(回.get("tid") or "") != tid:
+        raise RuntimeError("详情对不上：请求 tid=%s，回包 tid=%s" % (tid, 回.get("tid")))
+    return 回
 
 
 def 改说说权限(原, params):
-    """set_qzone_right —— 改口 emotion_cgi_update。"""
+    """set_qzone_right —— 改说说查看权限（两步：读详情 → 整条重建 → emotion_cgi_update）。
+
+    照 NRM qzone.ts updateQzoneMsgRight（php-qzone updateRight 的实测移植）。
+    **任务100 真机铁证**：只发 `{ugc_right, hostuin, tid, format}` 服务端回 code 0，
+    但详情里 ugc_right 一点没变 —— update 不是补丁，必须整条说说重提交；
+    成功判据是 `subcode == 0`（不是 code 0），所以改完再读一次详情核对。
+    """
     tid = (params.get("tid") or params.get("id") or "").strip()
     if not tid:
         return _错(1400, "改权限要 tid")
-    权 = params.get("ugc_right") or 1
+    try:
+        权 = int(params.get("ugc_right") or 1)
+    except (TypeError, ValueError):
+        return _错(1400, "ugc_right 要是数字：%r" % (params.get("ugc_right"),))
     if 权 not in 权限值:
         return _错(1400, "ugc_right 只能是 1/4/16/64/128")
-    target = params.get("target_uins") or params.get("allow_uins") or []
-    if 权 in (16, 128) and not target:
+    目标 = params.get("target_uins") or params.get("allow_uins") or []
+    if isinstance(目标, str):
+        目标 = [x for x in 目标.replace("|", ",").split(",") if x.strip()]
+    号们 = []
+    for x in 目标:
+        try:
+            号 = int(str(x).strip())
+        except (TypeError, ValueError):
+            return _错(1400, "target_uins 里不是 QQ 号：%r" % (x,))
+        if 号 <= 0:
+            return _错(1400, "target_uins 要是正的 QQ 号：%r" % (x,))
+        号们.append(号)
+    if 权 in (16, 128) and not 号们:
         return _错(1400, "ugc_right=16/128 时必须给 target_uins")
     try:
         凭据 = _凭据(原)
     except RuntimeError as e:
         return _错(1404, str(e))
-    uin, bkn = 凭据["uin"], 凭据["bkn"]
-    体 = {
-        "ugc_right": 权, "hostuin": uin, "tid": tid, "format": "fs",
-        "code_version": "1", "qzreferrer": "https://user.qzone.qq.com/%s" % uin,
-    }
-    if target:
-        体["allowuins"] = ",".join(str(x) for x in target)
-    r = 原.调("取网页", {"址": _带令牌(改口, bkn), "体": _表单(体), "头": _请求头(凭据), "超时": 20})
+    try:
+        详情 = _原始详情(原, 凭据, tid)
+        体 = _重建更新体(详情, 权, "|".join(str(x) for x in 号们) if 权 in (16, 128) else "")
+    except RuntimeError as e:
+        return _错(1500, str(e))
+    r = 原.调("取网页", {"址": _带令牌(改口, 凭据["bkn"]), "体": _表单(体),
+                         "头": _请求头(凭据), "超时": 20, "原文": True})
     if r.get("码") != 200:
         return _错(1500, "改权限被拒：HTTP %s" % r.get("码"))
-    回 = r.get("数据") or {}
+    回 = _解析qzone({}, r.get("原文") or "")
+    if not 回:
+        return _错(1500, "改权限回包不是 JSON：%s" % (r.get("原文") or "")[:120])
+    if 回.get("subcode"):
+        return _错(回.get("subcode"), "改权限被拒：subcode=%s %s"
+                   % (回.get("subcode"), 回.get("message") or 回.get("msg") or ""))
     if 回.get("code"):
-        return _错(回.get("code"), "改权限被拒：code=%s" % 回.get("code"))
-    return _好({"tid": tid, "ugc_right": 权})
+        return _错(回.get("code"), "改权限被拒：code=%s %s"
+                   % (回.get("code"), 回.get("message") or 回.get("msg") or ""))
+    # 回 ok 不算数：再读一次详情，权限必须真变（任务100 真机踩过「code 0 但没改」）
+    try:
+        后 = _原始详情(原, 凭据, tid)
+    except RuntimeError as e:
+        return _错(1500, "改权限后核对失败：%s" % e)
+    实权 = 后.get("ugc_right")
+    if 实权 is not None:
+        try:
+            实权 = int(实权)
+        except (TypeError, ValueError):
+            return _错(1500, "改权限后核对：详情的 ugc_right 不是数字：%r" % (实权,))
+    if 实权 != 权:
+        return _错(1500, "改权限没生效：请求 ugc_right=%s，详情还是 %r" % (权, 实权))
+    return _好({"tid": tid, "ugc_right": 实权})
 
 
 def 说说列表(原, params):
@@ -501,7 +753,6 @@ def _js解(文本):
 
 def _feed正文(html):
     """从 feeds3 的 html（x3C 转义 + 标签）里抠说说正文：找 div.f-info 的文本。"""
-    import re as _re
     if not html:
         return ""
     解 = _re.sub(r"x([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), html)
