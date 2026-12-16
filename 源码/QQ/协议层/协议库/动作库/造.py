@@ -632,9 +632,21 @@ def 编码段(段):
         内 = 含零变长(1, idv) + 含零变长(3, idv + 100)  # faceType = id + 100
         return 字节段(2, 数据=内)
     if 类 == "at":
-        qq = str(Data := (数据.get("qq") or "")) if False else str(数据.get("qq") or "")
-        m12 = 变长(3, 2) + 变长(4, int(qq) if str(qq).isdigit() else 0)
-        文 = 字节段(1, 文本=qq) + 字节段(12, 数据=m12)
+        # 真机 @ = Text{ 1: "@显示名 ", 12: {3: 2, 4: uin, 9: uid} }（解树 里就是这么读的）。
+        # 以前 1 里写的是**裸 QQ 号**、12 里也没有 uid —— QQ 不认成 @，就当普通文字
+        # 显示成「@3367589263 哈？」，等于当群报了人家的号（2026-12-16 用户报的）。
+        # 现在 1 写「@显示名 」（跟真人那条 "@沫雪 ..." 一模一样），uid 有就带上。
+        qq = str(数据.get("qq") or "")
+        uin = int(qq) if qq.isdigit() else 0
+        名 = str(数据.get("name") or 数据.get("名字") or "").strip()
+        if not 名:
+            # 名字缺了宁可让调用方改走引用：发「@123456」还是报号
+            raise ValueError("at 段缺 name（显示名），要先查到对方群名片/昵称")
+        m12 = 变长(3, 2) + 变长(4, uin)
+        uid = str(数据.get("uid") or "").strip()
+        if uid:
+            m12 += 字节段(9, 文本=uid)
+        文 = 字节段(1, 文本="@" + 名 + " ") + 字节段(12, 数据=m12)
         return 字节段(1, 数据=文)
     if 类 == "reply":
         idv = str(数据.get("id") or "")

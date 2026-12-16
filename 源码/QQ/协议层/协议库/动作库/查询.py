@@ -196,6 +196,14 @@ def 取群成员列表(原, params):
         return _错(r.get("业务码"), "群成员被拒：%s" % r.get("文案"))
     自号 = int(原.调("取自己账号") or 0)
     成员们 = 解群成员列表(造.解包(r.get("正文_hex", "")), 自号)
+    # 顺手记 uin→uid（内存 + 持久）：@ 段的 12.9 要 uid，群成员名单是唯一能一次
+    # 拿全的地方（2026-12-16 补 at 段时加）。记不进去也不影响返回名单。
+    for m in 成员们:
+        if m.get("uid"):
+            try:
+                原.调("存uid", {"uin": m.get("user_id"), "uid": m["uid"]})
+            except Exception:                                # noqa: BLE001
+                pass
     return _好(成员们)
 
 

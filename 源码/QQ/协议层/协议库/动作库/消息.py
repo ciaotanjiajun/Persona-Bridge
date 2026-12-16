@@ -76,6 +76,26 @@ def _图片元素(原, 段, 群号, 对方uid):
     return 造.字节段(53, 数据=_内)
 
 
+def _补at(原, 段):
+    """at 段补齐协议要的 uid（12.9）—— uin→uid 的映射收消息/拉群成员名单时记着。
+
+    没显示名（name）就不 @：发出去只会是一句「@1234567」的文字，等于当众报号
+    （2026-12-16 用户报的）。回 None 让调用方跳过这个段。
+    """
+    数据 = dict(段.get("data") or {})
+    if not str(数据.get("name") or 数据.get("名字") or "").strip():
+        return None
+    qq = str(数据.get("qq") or "")
+    if qq.isdigit() and not 数据.get("uid"):
+        try:
+            uid = 原.调("取uid", {"uin": int(qq)}) or ""
+        except Exception:                                    # noqa: BLE001
+            uid = ""
+        if uid:
+            数据["uid"] = uid
+    return {"type": "at", "data": 数据}
+
+
 def 发消息(原, params):
     """send_msg / send_private_msg / send_group_msg → PbSendMsg。
 
@@ -102,6 +122,10 @@ def 发消息(原, params):
             try:
                 if (段.get("type") or "") == "image":
                     元素们.append(_图片元素(原, 段, _群号 if _是群 else 0, _对方uid))
+                elif (段.get("type") or "") == "at":
+                    _段 = _补at(原, 段)
+                    if _段 is not None:
+                        元素们.append(造.编码段(_段))
                 else:
                     元素们.append(造.编码段(段))
             except ValueError as e:
