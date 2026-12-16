@@ -25,9 +25,9 @@ _WEB_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 发布口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_publish_v6"
 删除口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_delete_v6"
 点赞口 = "https://h5.qzone.qq.com/proxy/domain/w.qzone.qq.com/cgi-bin/likes"
-详情口 = "https://h5.qzone.qq.com/http2rpc/gotrpc/v1/GetFeedDetail/GetFeedDetail"
+评论口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_re_feeds"
+详情口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
 改口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_update"
-详情入口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
 列表口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6"
 列表口备 = "https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
 好友动态口 = "https://h5.qzone.qq.com/proxy/domain/ic2.qzone.qq.com/cgi-bin/feeds/feeds3_html_more"
@@ -190,30 +190,122 @@ def 赞说说(原, params):
     return _好({"tid": tid, "op": 动作, "code": 0})
 
 
+def 评说说(原, params):
+    """comment_qzone —— 评论口 emotion_cgi_re_feeds（照 NRM qzone.ts commentQzoneMsg）。
+
+    topicId = `<说说主人uin>_<tid>__1`，uin=评论者（自己）、hostUin=说说主人（NRM 在 3 个
+    社区实现上核对过，没写反）。成功判据 code 与 subcode 都是 0；回包不给 comment id
+    不算失败（字段名在 commentid / commentId 之间摇摆）。
+    """
+    tid = str(params.get("tid") or params.get("id") or "").strip()
+    内容 = str(params.get("content") or "").strip()
+    if not tid:
+        return _错(1400, "评说说要 tid")
+    if not 内容:
+        return _错(1400, "评说说要 content")
+    try:
+        凭据 = _凭据(原)
+    except RuntimeError as e:
+        return _错(1404, str(e))
+    uin, bkn = 凭据["uin"], 凭据["bkn"]
+    # 不给 target_uin 就是评自己的说说（NRM 同款默认）；给了就必须是正 QQ 号——
+    # 显式传 0 / 乱码不许悄悄落到「评自己」（那会拿别人的 tid 发到自己空间）
+    原主人 = params.get("target_uin", params.get("host_uin"))
+    if 原主人 is None or str(原主人).strip() == "":
+        主人 = uin
+    else:
+        try:
+            主人号 = int(str(原主人).strip())
+        except ValueError:
+            return _错(1400, "target_uin 要是 QQ 号：%r" % (原主人,))
+        if 主人号 <= 0:
+            return _错(1400, "target_uin 要是正的 QQ 号：%r" % (原主人,))
+        主人 = str(主人号)
+    体 = {
+        "qzreferrer": "https://user.qzone.qq.com/%s" % uin,
+        "inCharset": "utf-8", "outCharset": "utf-8",
+        "hostUin": 主人, "format": "json", "ref": "feeds",
+        "topicId": "%s_%s__1" % (主人, tid),
+        "feedsType": "100", "private": "0", "paramstr": "1",
+        "richtype": "", "richval": "", "isSignIn": "",
+        "uin": uin, "content": 内容, "plat": "qzone",
+        "source": "ic", "platformid": "52",
+    }
+    r = 原.调("取网页", {"址": _带令牌(评论口, bkn), "体": _表单(体),
+                         "头": _请求头(凭据, uin), "超时": 20})
+    if r.get("码") != 200:
+        return _错(1500, "评论被拒：HTTP %s" % r.get("码"))
+    回 = r.get("数据") or {}
+    if 回.get("_原文") is not None:
+        return _错(1500, "评论回包不是 JSON：%s" % 回.get("_原文"))
+    if 回.get("code"):
+        return _错(回.get("code"), "评论被拒：code=%s %s" % (回.get("code"), 回.get("message") or ""))
+    if 回.get("subcode"):
+        return _错(回.get("subcode"), "评论被拒：subcode=%s %s"
+                   % (回.get("subcode"), 回.get("message") or ""))
+    cid = 回.get("commentid", 回.get("commentId"))
+    return _好({"tid": tid, "target_uin": 主人,
+                "comment_id": "" if cid is None else str(cid)})
+
+
 def 看说说详情(原, params):
-    """get_qzone_detail —— 0x97b1_1 GetFeedDetail（h5 http2rpc）。"""
-    tid = (params.get("tid") or params.get("id") or "").strip().lower()
+    """get_qzone_detail —— 详情口 emotion_cgi_msgdetail_v6（照 NRM qzone.ts getQzoneMsgDetail）。
+
+    旧实现走 h5 http2rpc GetFeedDetail（0x97b1_1），真机回包 raw/feed/comments 全空
+    （2026-12-16 19:40 实测，接口对 PC 端不返数据）。NRM 用的是 taotao.qq.com 的
+    emotion_cgi_msgdetail_v6：GET + 完整参数 + qzone cookie
+      tid / uin / t1_source=1 / not_trunc_con=1 / need_right=1 / not_adapt_outpic=1 / g_tk + pos/num
+    回包里 commentlist 才是评论（tid=评论 id、uin、name、content、create_time、list_3=楼中楼）。
+    """
+    tid = (params.get("tid") or params.get("id") or "").strip()
     if not tid:
         return _错(1400, "看详情要 tid")
     try:
         凭据 = _凭据(原)
     except RuntimeError as e:
         return _错(1404, str(e))
-    bkn = 凭据["bkn"]
-    头 = _请求头(凭据)
-    头["x-oidb"] = _json.dumps({"uint32_command": "0x97b1", "uint32_service_type": "1"})
-    体 = {"tid": tid}
-    r = 原.调("取网页", {"址": _带令牌(详情口, bkn), "体": _json.dumps(体),
-                         "头": 头, "超时": 20})
+    uin, bkn = 凭据["uin"], 凭据["bkn"]
+    看谁 = str(params.get("target_uin") or params.get("uin") or uin).strip()
+    位 = int(params.get("pos") or 0)
+    数 = int(params.get("num") or params.get("count") or 20)
+    参 = {"tid": tid, "uin": 看谁, "t1_source": "1", "not_trunc_con": "1",
+          "need_right": "1", "not_adapt_outpic": "1", "g_tk": str(bkn),
+          "pos": str(位), "num": str(数)}
+    r = 原.调("取网页", {"址": 详情口 + "?" + _urlenc_join(参), "体": None,
+                         "头": _请求头(凭据, 看谁), "超时": 20, "原文": True})
     if r.get("码") != 200:
         return _错(1500, "详情被拒：HTTP %s" % r.get("码"))
-    回 = r.get("数据") or {}
-    if 回.get("code"):
-        return _错(回.get("code"), "详情被拒：code=%s" % 回.get("code"))
-    数据 = 回.get("data") or {}
-    动 = (数据.get("feed") or {}).get("feed") or {}
-    评论 = (数据.get("feed") or {}).get("comments") or []
-    return _好({"tid": tid, "raw": 数据, "feed": 动, "comments": 评论})
+    回 = _解析qzone({}, r.get("原文") or "")
+    if not 回:
+        return _错(1500, "详情回包不是 JSON：%s" % (r.get("原文") or "")[:120])
+    # code 非 0 优先；code=0 时 subcode 也不能非 0（NRM 同款：subcode=0 不许盖住 code!=0）
+    错码 = 回.get("code") if 回.get("code") not in (None, 0) else 回.get("subcode")
+    if 错码:
+        return _错(错码, "详情被拒：code=%s %s"
+                   % (错码, 回.get("message") or 回.get("msg") or ""))
+    回tid = str(回.get("tid") or "")
+    if 回tid != tid:
+        return _错(1500, "详情对不上：请求 tid=%s，回包 tid=%s" % (tid, 回tid))
+    评论们 = []
+    for c in (回.get("commentlist") or []):
+        if not isinstance(c, dict):
+            continue
+        楼 = []
+        for x in (c.get("list_3") or []):
+            if isinstance(x, dict):
+                楼.append({"comment_id": str(x.get("tid") or ""), "uin": x.get("uin") or 0,
+                          "name": x.get("name") or "", "content": x.get("content") or "",
+                          "time": x.get("create_time") or 0})
+        评论们.append({"comment_id": str(c.get("tid") or ""), "uin": c.get("uin") or 0,
+                     "name": c.get("name") or "", "content": c.get("content") or "",
+                     "time": c.get("create_time") or 0, "replies": 楼})
+    评论数 = 回.get("cmtnum")
+    try:
+        评论数 = int(评论数 or 0)
+    except (TypeError, ValueError):
+        return _错(1500, "详情回包 cmtnum 不是数字：%r" % (评论数,))
+    return _好({"tid": tid, "content": 回.get("content") or "",
+                "comment_num": 评论数, "comments": 评论们})
 
 
 def 改说说权限(原, params):
@@ -539,6 +631,7 @@ def 空友评论(原, params):
     "delete_qzone_msg": 删说说,
     "like_qzone": 赞说说,
     "unlike_qzone": 赞说说,
+    "comment_qzone": 评说说,
     "get_qzone_detail": 看说说详情,
     "set_qzone_right": 改说说权限,
     "get_qzone_feed": 说说列表,
