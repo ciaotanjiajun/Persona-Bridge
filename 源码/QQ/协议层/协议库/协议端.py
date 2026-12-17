@@ -60,7 +60,10 @@ class 协议端:
             time.sleep(8)
             try:
                 if self.钩:
-                    self.钩.最后收包()   # touch
+                    # 以前这里调 self.钩.最后收包()（那是 int 属性、不是方法），
+                    # 每 8 秒抛一次 AttributeError 被吞掉 —— 什么都没看护到。
+                    # 现在真查一次健康：载荷 socket 在 / 两分钟内收过包。
+                    self.钩.健康()
             except Exception:
                 pass
 

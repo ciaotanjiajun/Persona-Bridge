@@ -237,6 +237,13 @@ def 执行(名, 参):
             return (_端.钩.登录态() if (_端 and _端.钩) else {"loggedIn": False})
         except Exception as _e:                        # noqa: BLE001
             return {"loggedIn": False, "错误": str(_e)}
+    if 名 == "计数":
+        # 控制台要的收发包 / 流量 / 最后收包。钩子没有（启动早期）就给一份空计数，
+        # 不抛错 —— get_status 那边 catch 掉会让「收包 0」看着像真没收到。
+        try:
+            return _端.钩.计数() if (_端 and _端.钩) else {}
+        except Exception:                              # noqa: BLE001
+            return {}
     if 名 == "记邀请卡片":
         群 = int(参.get("群号") or 0)
         序 = int(参.get("seq") or 0)

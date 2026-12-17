@@ -29,6 +29,9 @@ class 钩子:
         self.上行回调 = None           # (cmd, request_id, uin, body, error) -> None
         self.最后收包 = 0
         self.收包数 = 0
+        self.发包数 = 0
+        self.收到字节 = 0             # 收包 body+cmd 字节数（控制台「收流」）
+        self.发出字节 = 0             # 发包 body+cmd 字节数（控制台「发流」）
         self.载荷pid = 0
         self._收包线程 = None
         self._停 = False
@@ -61,6 +64,7 @@ class 钩子:
         with self.锁:
             self.等待中.add(service_cmd)      # 记下在等这个 cmd 的应答（回包同名裸 cmd）
         self.帧会话.发送(f)
+        self._记发包(len(f.cmd) + len(f.body))
         if not 想要回包:
             return {"error": 0}
         应答, 错 = self._等应答(service_cmd, 超时)
@@ -107,7 +111,7 @@ class 钩子:
 
     def _处理帧(self, f):
         cmd = f.命令名()
-        self._记收包()
+        self._记收包(len(f.cmd) + len(f.body))
         if cmd.startswith("response."):
             原命令 = cmd[len("response."):]
             with self.锁:
@@ -123,20 +127,34 @@ class 钩子:
             if self.上行回调:
                 self.上行回调(cmd, f.头.request_id, uin, f.body, f.头.status)
 
-    def _记收包(self):
+    def _记收包(self, 字节=0):
         with self.锁:
             self.最后收包 = int(time.time())
             self.收包数 += 1
+            self.收到字节 += 字节
+
+    def _记发包(self, 字节=0):
+        with self.锁:
+            self.发包数 += 1
+            self.发出字节 += 字节
 
     # ------------------------------------------------ 状态
+    def 计数(self):
+        """给控制台 get_status：收发包数量 + 流量 + 最后一次收包时刻。
+
+        以前 get_status 把「最后收包」写死 0、又去调一个不存在的「计数」原语，
+        结果 QQ 号在控制台上永远「收包 0 / 上收 —」，跟 B站/抖音 对不上。
+        """
+        with self.锁:
+            return {"收包": self.收包数, "发包": self.发包数,
+                    "收到字节": self.收到字节, "发出字节": self.发出字节,
+                    "最后收包": self.最后收包}
+
     def 设上行回调(self, fn):
         self.上行回调 = fn
 
-    def 最后收包(self):
-        return self.最后收包
-
-    def 收包数(self):
-        return self.收包数
+    # 注意：`最后收包` / `收包数` 是实例属性，不要再定义同名方法
+    # （以前这里有两个同名方法，被属性遮住永远调不到，误用时会 TypeError）。
 
     def 登录态(self):
         """返回登录态。载荷层活着且近期收过包 = 已登录。"""

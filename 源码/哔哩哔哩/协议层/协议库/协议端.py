@@ -366,7 +366,10 @@ class 协议端(OneBot端, 轮询骨架):
             存活多久 = int(time.time() - self._启动时刻)
             健康 = bool(self._最后成功) and (time.time() - self._最后成功) <= max(self.轮询秒 * 3, 90)
             return {"status": "ok", "retcode": 0,
-                    "data": {"online": True, "good": True,
+                    # online 以前写死 True：token 过期、轮询全失败的时候面板还显示「在线」，
+                    # 只跟「健康」那一格打架（用户在概览页看到的就是这种不一致）。
+                    # B 站没有独立在线态，轮询成功即在线。
+                    "data": {"online": 健康, "good": True,
                              "app_name": "qqhook-bili", "app_version": "0.1.0",
                              "账号": self.uin,
                              "消息源": "私信轮询",
