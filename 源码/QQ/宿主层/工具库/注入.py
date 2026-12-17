@@ -246,10 +246,50 @@ def _现役载荷(pid):
     return 段[2], 世代
 
 
+def _实际镜像路径(pid):
+    """这个进程里**真正映射着的**那份载荷 .so 的绝对路径（没有就是空串）。
+
+    为什么不能直接用成品库路径：注入器注入前会按**文件内容哈希**暂存一份
+    （`/run/user/<uid>/qqhook-<hash>.so`），进程里映射的是那一份，不是成品库原名。
+    注入器 `取基址按路径` 是对 maps 里的路径做整行 strcmp —— 传成品库路径必然对不上，
+    于是它只好「退而用别的 qqhook 基址」，符号偏移按错的那份算，卸载/热启动就可能打偏。
+
+    一个进程里可能同时映射着好几份（半卸载放不掉的那份 + 现役这份），
+    取映射区间最大的那份（各段里最小的起始地址那条记录的路径，即镜像头所在段）。
+    """
+    最好 = None                     # (区间大小, 路径)
+    try:
+        with open("/proc/%d/maps" % int(pid), encoding="utf-8", errors="replace") as f:
+            行们 = f.readlines()
+    except OSError:
+        return ""
+    for 行 in 行们:
+        块 = 行.split()
+        if len(块) < 6 or "qqhook" not in 块[-1]:
+            continue
+        路径 = 块[-1]
+        if 路径.endswith(" (deleted)"):
+            路径 = 路径[: -len(" (deleted)")]
+            块 = 行.split()
+        if not 路径.startswith("/"):
+            continue
+        try:
+            起, 止 = (int(x, 16) for x in 块[0].split("-"))
+        except ValueError:
+            continue
+        大小 = 止 - 起
+        if 最好 is None or 大小 > 最好[0]:
+            最好 = (大小, 路径)
+    return 最好[1] if 最好 else ""
+
+
 def _现役或自带(pid):
-    """要远程调载荷导出时，用哪一份 .so 算符号偏移：优先现役那份。"""
-    路, _ = _现役载荷(pid)
-    return 路 or SO
+    """要远程调载荷导出时，用哪一份 .so 算符号偏移。
+
+    顺序：进程里**真实映射着**的那份（注入器认这个）→ 载荷自己写的现役标记 → 成品库。
+    前两个都是实测，只有都拿不到才退回成品库（那时代码里的 base 是按关键字猜的，日志会提醒）。
+    """
+    return _实际镜像路径(pid) or _现役载荷(pid)[0] or SO
 
 
 def _配置根(pid):
@@ -521,24 +561,102 @@ def _弹(标题, 正文):
         print("[%s]\n%s" % (标题, 正文))
 
 
+def 全局锁路():
+    """载荷跨 fork 共用的唯一锁：`/run/user/<uid>/qqhook-global.lock`。
+
+    跟 载荷层/源码层 lib.rs 的 全局锁路() 是同一个约定 —— 两边路径必须一字不差，
+    否则卸载时「让出锁」让到别处，下次注入照样 CAS 占坑失败。
+    """
+    return os.path.join(RUNTIME_BASE, "qqhook-global.lock")
+
+
+def _卸载后实测(pid):
+    """卸载到底成没成，**只看实测**，不看注入器怎么说。
+
+    三条判据（都从盘上读，不猜）：
+      通道   = mojo.<pid>.{control,recv}.sock 还在不在
+      锁     = qqhook-global.lock 还在不在
+      镜像   = /proc/<pid>/maps 里 qqhook 的映射段数
+    """
+    目 = _运行时目录(pid)
+    通道 = []
+    if 目:
+        for 后缀 in ("control.sock", "recv.sock"):
+            路 = os.path.join(目, "mojo.%d.%s" % (int(pid), 后缀))
+            if os.path.exists(路):
+                通道.append(后缀)
+    try:
+        with open("/proc/%d/maps" % int(pid), encoding="utf-8", errors="replace") as f:
+            镜像 = sum(1 for 行 in f if "qqhook" in 行)
+    except OSError:
+        镜像 = -1                      # 进程没了 —— 也算「镜像不在了」
+    return {"通道": 通道, "锁": os.path.exists(全局锁路()), "镜像": max(镜像, 0)}
+
+
 def 卸载(pid):
     """全卸载。注入器会**等到镜像真的从 maps 里消失**才回话（最多等 5 秒），
     所以这里只有两种结论：镜像已释放 / 半卸载（钩子还原了、镜像放不掉）。
-    两种都能接着注入 —— 区别只是"再挂一份新的"还是"这份还能热启动"。"""
-    源 = _现役或自带(pid)
+    两种都能接着注入 —— 区别只是"再挂一份新的"还是"这份还能热启动"。
+
+    2026-12-18 修（三处，都是"说真话"）：
+      1. `源` 用**进程里真实映射的那份**（`_实际镜像路径`），不再用 `_现役或自带`
+         的兜底链 —— 兜底会退到成品库名，注入器对 maps 整行 strcmp 必然对不上，
+         于是"退而用别的 qqhook 基址"，符号偏移算错，调用打偏。
+      2. 卸载完**自己再实测一遍**（通道/锁/镜像），注入器返回 0 不等于真卸干净。
+      3. 结论按实测出：通道还在就明说「没关掉」并给出下一步，不再无条件写「通道已关」。
+    """
+    目 = _运行时目录(pid)
+    源 = _实际镜像路径(pid)
+    行 = ["pid=%d" % int(pid)]
+    if 源:
+        行.append("镜像：%s" % 源)
+    else:
+        # 没有映射段 = 压根没挂上（或已经卸干净了）→ 不用调注入器
+        行.append("进程里没有 qqhook 映射，无需卸载")
+        实测 = _卸载后实测(pid)
+        if not 实测["通道"]:
+            行.append("通道已关 · 无锁 · 无镜像 | QQ 不受影响")
+        else:
+            行.append("⚠ 残留 socket：%s（镜像已不在，这是上一次卸载留下的死文件）"
+                      % "、".join(实测["通道"]))
+            行.append("清掉它就能重新注入：rm %s/mojo.%d.*.sock" % (目 or "<运行时目录>", int(pid)))
+        return "\n".join(行)
+
     完成 = subprocess.run([INJECTOR, "--全卸载", str(pid), 源],
                           capture_output=True, text=True, timeout=90)
     输出 = ((完成.stdout or "") + (完成.stderr or "")).strip()
-    if 完成.returncode != 0:
-        raise RuntimeError("卸载失败 | %d\n%s" % (完成.returncode, 输出))
-    行 = [输出, "钩子已还原 | 通道已关 | 槽位已让出 | QQ 不受影响"]
-    if _载荷在跑(pid):
-        行.append("⚠ 通道还在：这份载荷可能没收干净，先别再注入，看日志")
-    elif "半卸载" in 输出:
-        行.append("镜像还映射着（半卸载）| 要复活走热启动（启动载荷）；"
-                "想换新载荷得先改内容，否则 dlopen 会命中旧句柄")
-    else:
-        行.append("镜像已释放 | 下次注入是一份干净的新镜像")
+    行.append(输出)
+
+    实测 = _卸载后实测(pid)
+    钩子还原 = "半卸载" in 输出 or "镜像已释放" in 输出
+    if not 实测["通道"] and not 实测["锁"]:
+        # 通道关掉 + 锁让出 = 卸载达成目的（载荷不再收发、下次注入不会被占坑拦住）。
+        # 镜像段会一直留着：Rust cdylib 有静态 TLS，TLS 模块建过就 dlclose 不掉，
+        # 这不是缺陷，只是「同一份镜像无法二次挂载」—— 再挂必须改内容（暂存名跟着变）。
+        行.append("钩子已还原 | 通道已关 | 全局锁已让出 | QQ 不受影响")
+        if 实测["镜像"]:
+            行.append("镜像仍映射着 %d 段（Rust cdylib 静态 TLS，dlclose 不掉，属正常）"
+                      % 实测["镜像"])
+            行.append("要重新挂载荷：改内容换暂存名，或重启 QQ 从零挂一份")
+        else:
+            行.append("镜像已释放 | 下次注入是一份干净的新镜像")
+        return "\n".join(行)
+
+    # —— 没卸干净：把每一条卡在哪如实摆出来 ——
+    if 实测["通道"]:
+        行.append("⚠ 通道还在：%s —— 协议端还连得上，这份载荷没停"
+                  % "、".join(实测["通道"]))
+    if 实测["锁"]:
+        行.append("⚠ 全局锁还在：%s —— 下次注入会 CAS 占坑失败（构造函数跳过，服务不起）"
+                  % 全局锁路())
+    if 实测["镜像"]:
+        行.append("镜像还映射着（%d 段）| 半卸载：钩子还原了但 dlclose 放不掉" % 实测["镜像"])
+        行.append("要复活走热启动（启动载荷）；想换新载荷得先改内容，否则 dlopen 会命中旧句柄")
+    if not 钩子还原 and 完成.returncode != 0:
+        行.append("注入器退出码 %d：这次调用可能根本没落到载荷上" % 完成.returncode)
+    尾巴 = _载荷日志尾巴(pid, 8)
+    if 尾巴:
+        行.append("载荷日志末几行：\n%s" % 尾巴)
     return "\n".join(行)
 
 

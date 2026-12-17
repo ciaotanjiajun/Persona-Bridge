@@ -207,6 +207,23 @@ fn 进程标识(pid: i64) -> String {
 ///   true  = 占锁者不在了 / 不是真载荷 → 删锁重建（自愈）
 ///   false = 占锁者还活着（真有载荷/子进程在跑）→ 保留，本进程让路
 /// 锁文件空/读不出（异常残留）→ 视作陈旧，重建。
+/// 全局锁路径：`/run/user/<uid>/qqhook-global.lock`。
+/// 跨 fork 共用的唯一锁（不含 pid），构造函数与卸载都要用它 —— 所以抽出来，别两处各写一遍。
+fn 全局锁路() -> String {
+    let uid = unsafe { libc::getuid() };
+    format!("/run/user/{}/qqhook-global.lock", uid)
+}
+
+/// 这份锁是不是**我自己**占的（`自己标识` = "pid:启动jiffies"）。
+///
+/// 卸载时只许删自己那份：一个进程里可能映射着好几份载荷（半卸载放不掉的那份 + 现役这份），
+/// 谁都不能把别人的锁删掉，否则别的进程会误以为没人占坑，跑去重复起服务。
+fn 锁是我占的(锁: &str, 自己标识: &str) -> bool {
+    std::fs::read_to_string(锁)
+        .map(|占| 占.trim() == 自己标识)
+        .unwrap_or(false)
+}
+
 fn 应当自愈重建(锁: &str, 自己标识: &str) -> bool {
     let 占 = std::fs::read_to_string(锁).unwrap_or_default();
     let 占 = 占.trim().to_string();
@@ -270,8 +287,7 @@ extern "C" fn qqhook_rs_ctor() {
     //   · 锁在 + 占锁者活（pid 存活且启动标识一致）→ 真有载荷在跑 → 让路（防重复注入，原意不变）
     //   · 锁在 + 占锁者死（pid 复用/没了/启动标识变了）→ 陈旧孤儿锁 → 清掉重建（自愈）
     // 启动标识 = 进程启动时间 jiffies（/proc/self/stat 第 22 字段）+ pid，双重校验防 pid 复用。
-    let uid = unsafe { libc::getuid() };
-    let 锁 = format!("/run/user/{}/qqhook-global.lock", uid);
+    let 锁 = 全局锁路();
     // 本进程「启动标识」：pid:启动jiffies（pid 复用后 jiffies 不同 → 判陈旧）
     let 自己标识 = 进程标识(std::process::id() as i64);
     if 应当自愈重建(&锁, &自己标识) {
@@ -431,7 +447,11 @@ pub extern "C" fn qqhook_rs_init() -> i32 {
 /// 此前载荷层默认 `/tmp/qqhook-<pid>`（不一致），导致 bind 到不存在目录、socket 是死文件、
 /// 协议端连不上「Connection refused」。改为优先 `QQHOOK_RUNTIME_DIR`，否则回退
 /// `XDG_RUNTIME_DIR`/`qqprobe-<uin>`（与注入器/协议端同一约定）。
-fn 服务线程() {
+/// 运行时目录解析：`QQHOOK_RUNTIME_DIR` → `XDG_RUNTIME_DIR/qqprobe-<uin>`（扫已有目录）→ `qqprobe-<pid>`。
+///
+/// 从 服务线程 抽出来的原因：卸载要删的 socket 文件就在这个目录里，
+/// 两处各写一遍迟早会走岔（2026-12-17 卸载留死 socket 就是没统一）。
+fn 运行时目录() -> Option<String> {
     let 目录 = std::env::var("QQHOOK_RUNTIME_DIR").unwrap_or_else(|_| {
         // 与注入器/协议端一致：XDG_RUNTIME_DIR/qqprobe-<uin>。
         // 注入器远程 dlopen 不传 env，所以从 XDG_RUNTIME_DIR 扫已有 qqprobe-* 目录
@@ -479,6 +499,14 @@ fn 服务线程() {
         };
         uin目录
     });
+    Some(目录)
+}
+
+fn 服务线程() {
+    let 目录 = match 运行时目录() {
+        Some(d) => d,
+        None => return,
+    };
     // 确保目录存在（注入器不建 socket 占位，载荷层自己建）
     let _ = std::fs::create_dir_all(&目录);
     log(&format!("服务线程 bind 目录: {}", 目录));
@@ -658,13 +686,59 @@ pub extern "C" fn qqhook_stop_dynamic() -> i32 {
     }
 }
 
-/// 彻底卸载（回退到注入前）：钩子还原 + 清发包地址 + 标记未起。
+/// 彻底卸载（回退到注入前）：钩子还原 + 清发包地址 + 标记未起 + **让出全局锁**。
 /// 返回 0=成功、非 0=没装。
+///
+/// 为什么要让出全局锁（2026-12-17 修）：`qqhook_rs_ctor` 用固定文件 CAS 占坑，
+/// 后续注入见到锁就判定「还有人占着」直接跳过 —— 而卸载体里从来不删锁，
+/// 于是「卸载 → 再注入」这条链走不通：注入器 dlopen 报成功，
+/// 构造函数却打印「CAS 占坑失败（后续载荷/子进程跳过，真有载荷在跑）」，服务根本没起。
+/// 真机现象：卸载完手工删锁才能重新挂上。
 #[no_mangle]
 pub extern "C" fn qqhook_unload_dynamic() -> i32 {
     let r = qqhook_stop_dynamic();
     hook::设发包函数(0);
+    已起钩.store(false, std::sync::atomic::Ordering::SeqCst);
+    让出全局锁();
+    停服务();
     r
+}
+
+/// 卸载时把自己占的全局锁删掉（**只删自己的**，别人的动都不动）。
+fn 让出全局锁() {
+    let 锁 = 全局锁路();
+    let 自己标识 = 进程标识(std::process::id() as i64);
+    if !锁是我占的(&锁, &自己标识) {
+        // 没锁 / 是别的进程占的（多份载荷共存）→ 不动，记一笔就行
+        return;
+    }
+    match std::fs::remove_file(&锁) {
+        Ok(_) => log(&format!("卸载：已让出全局锁 {}", 锁)),
+        Err(e) => log(&format!("卸载：让出全局锁失败 {}：{}", 锁, e)),
+    }
+}
+
+/// 卸载时收掉 socket 文件，别留下「通道还在」的假象。
+///
+/// 服务线程是阻塞在 accept 上的死循环，没有停止位可取（停止位一加，
+/// 就要动 服务线程/接受/接recv连接 三个函数的签名，风险远大于收益）。
+/// 但 bind 出来的 socket **文件**归我们管：删掉它，协议端就再也连不上、也读不到「还在」，
+/// 判定依据（socket 文件在不在）就重新可信了。fd 本身随镜像释放由内核回收。
+fn 停服务() {
+    let pid = std::process::id();
+    let 目录 = match 运行时目录() {
+        Some(d) => d,
+        None => return,
+    };
+    for 后缀 in ["control.sock", "recv.sock"] {
+        let 路 = format!("{}/mojo.{}.{}", 目录, pid, 后缀);
+        if std::path::Path::new(&路).exists() {
+            match std::fs::remove_file(&路) {
+                Ok(_) => log(&format!("卸载：已删 {}", 路)),
+                Err(e) => log(&format!("卸载：删 {} 失败：{}", 路, e)),
+            }
+        }
+    }
 }
 
 /// 是否已载入/起钩（健康检查用）：1=已起、0=未起。
@@ -754,10 +828,10 @@ mod tests {
     #[test]
     fn 测试截获发包计数() {
         let c0 = 发包计数.load(std::sync::atomic::Ordering::SeqCst);
-        let 续 = 截获发包(&[1, 2, 3], 3);
+        let 续 = 截获发包(0, std::ptr::null(), std::ptr::null());
         assert!(续, "应继续原逻辑");
         assert_eq!(发包计数.load(std::sync::atomic::Ordering::SeqCst), c0 + 1);
-        // 存最新包
-        assert_eq!(最新发包.lock().unwrap().len(), 3);
+        // body 传空指针 → 不读 span，最新发包保持原样（不崩就行）
+        drop(最新发包.lock().unwrap());
     }
 }

@@ -432,9 +432,12 @@ mod 发包钩子测试 {
 
     static 计数: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    fn 截获(data: &[u8], len: usize) -> bool {
+    // 发包处理函数的真实签名：extern "C" fn(service, cmd, body) -> bool。
+    // 之前这里写成 Rust 安全函数 (&[u8], usize)，跟 发包处理 类型（extern "C"）对不上，
+    // 测试编译过不了 —— 按真实签名立桩。
+    extern "C" fn 截获(_service: u64, cmd: *const u8, body: *const u64) -> bool {
         计数.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(data.len(), len);
+        let _ = (cmd, body);
         true
     }
 
@@ -486,9 +489,8 @@ mod 发包钩子测试 {
         conn.wrapping_add(100)
     }
 
-    fn 闭环截获(data: &[u8], len: usize) -> bool {
+    extern "C" fn 闭环截获(_service: u64, _cmd: *const u8, _body: *const u64) -> bool {
         闭环计数.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let _ = (data, len);
         true
     }
 
