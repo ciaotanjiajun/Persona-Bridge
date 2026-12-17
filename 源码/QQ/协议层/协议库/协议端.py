@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(本层))            # 协议库
 from 解树 import 包转事件                                # noqa: E402
 import 注册 as 动作库                                  # noqa: E402  Python 动作总入口
 from 持久化 import 持久化                          # noqa: E402
+import 转写信箱                                    # noqa: E402  语音转写结果信箱
 
 
 class 协议端:
@@ -134,6 +135,13 @@ class 协议端:
             self.账号 = 干净       # 学到自己的账号
         self._记应答(cmd, body, error)
         for 事件 in self._包转事件(cmd, seq, 干净, body):
+            # 语音转写回执（0x210/61）：只填信箱给 fetch_ptt_text 等，不投递、不入库
+            if 事件.get("notice_type") == "ptt_trans":
+                try:
+                    转写信箱.记(事件.get("message_id"), 事件.get("text") or "")
+                except Exception as e:                          # noqa: BLE001
+                    print("[协议端] 转写回执入箱失败：%s" % e, flush=True)
+                continue
             self.投递(事件)
 
     def _包转事件(self, cmd, _seq, uin, body):

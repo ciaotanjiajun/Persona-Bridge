@@ -287,9 +287,20 @@ def 解图片(体树, 场景=0):
     # 按后缀分开交出去；本机缓存有文件就把 file:// 路径带上（机器端直接读）。
     后缀 = os.path.splitext(os.path.basename(文件名))[1].lower()
     if 后缀 in 音频后缀:
+        # 语音段还带 pttTrans 要的四件：fileUuid(IndexNode.2)、duration(FileInfo.8)、
+        # voiceFormat(FileType.5.4)、fileId(IndexNode.storeId.3)。以前只交文件名/大小，
+        # fetch_ptt_text 拿不到这些 → 只能干说「收到 N 秒语音」（2026-12-17 补）。
+        文名 = os.path.splitext(os.path.basename(文件名))[0].lower()
+        哈希 = _路串(m, [2, 1, 1, 1, 2]) or ""
+        语音格式 = _路数(m, [2, 1, 1, 1, 5, 4]) or 0
         return {"类型": "record", "fileName": 文件名,
-                "md5": os.path.splitext(os.path.basename(文件名))[0].lower(),
+                "md5": 哈希 if (len(哈希) == 32 and all(c in "0123456789abcdef" for c in 哈希.lower()))
+                       else 文名,
                 "fileSize": _路数(m, [2, 1, 1, 1, 1]),
+                "fileUuid": _路串(m, [2, 1, 1, 2]) or "",
+                "fileId": _路数(m, [2, 1, 1, 3]) or 0,
+                "duration": _路数(m, [2, 1, 1, 1, 8]) or 0,
+                "voiceFormat": 语音格式,
                 "url": _本机缓存地址("Ptt", 文件名, 音频后缀)}
     if 后缀 in 视频后缀:
         return {"类型": "video", "fileName": 文件名,
@@ -572,6 +583,12 @@ def 解消息包(消息树):
     else:
         类型号 = 子类型号 = 时间 = msg_id = seq = chat_type = 0
 
+    # 语音转写回执（pkgType 0x210 / subType 61）：不是聊天消息，是 pttTrans 的结果推送。
+    # 2026-12-17 真机抓包实证：内容.2.2 = {1 msgId, 2 状态, 3 错误码, 8 文本,
+    # 9 发送者, 10 群号, 11 格式, 12 md5}。
+    if 类型号 == 528 and 子类型号 == 61:
+        return 解语音转写(消息)
+
     # pkgType 87/525/84：独立 protobuf（GroupInvitation/GroupInvite/GroupJoin）
     # NRM 确认：msgContent = PushMsgBody.body.msgContent（字段号 3.2，bytes）= 独立 protobuf
     if 类型号 in (87, 525, 84):
@@ -623,6 +640,48 @@ def 解消息包(消息树):
         "聊天类型": 聊天类型, "chatType": chat_type,
         "类型号": 类型号, "子类型号": 子类型号, "时间": 时间,
         "msgId": msg_id, "seq": seq, "片段": 片段,
+    }
+
+
+def 解语音转写(消息树):
+    """0x210/61 语音转写回执 → 中间 dict（只喂转写信箱，不当聊天消息）。
+
+    真机实测结构（2026-12-17，请求 mid=1709492975 的回执）：
+      外层 = PushMsgBody{ 1 头, 2 元, 3 内容 }
+      内容.2   = { 1: 1, 2: 结果 }
+      结果     = { 1 msgId, 2 状态(1), 3 错误码(0), 4 文本字节数, 5 ?, 6 ?,
+                   7 文本字节数, 8 文本(utf8), 9 发送者 uin, 10 群号,
+                   11 格式, 12 md5(大写) }
+    群聊走这条；私聊回执同形状，群号解出 0。
+    """
+    消息 = 成树(消息树)
+    if 消息 is None:
+        return None
+    元 = _子(消息, 2)
+    内容 = _子(消息, 3)
+    结果 = _子(_子(内容, 2), 2) if 内容 else None
+    if 结果 is None:
+        return None
+    文本 = _串(结果, 8) or ""
+    return {
+        "群号": _无符(结果, 10) or 0,
+        "群名": None,
+        "发送者": _无符(结果, 9) or 0,
+        "发送者uid": "",
+        "peer": 0, "聊天类型": 0, "chatType": 0,
+        "类型号": 528, "子类型号": 61,
+        "时间": _无符(元, 6) if 元 else 0,
+        "msgId": _无符(结果, 1) or 0,
+        "seq": _无符(元, 5) if 元 else 0,
+        "片段": [],
+        "转写": {
+            "msgId": _无符(结果, 1) or 0,
+            "状态": _无符(结果, 2) or 0,
+            "错误码": _无符(结果, 3) or 0,
+            "文本": 文本,
+            "格式": _无符(结果, 11) or 0,
+            "md5": (_串(结果, 12) or "").lower(),
+        },
     }
 
 
@@ -839,6 +898,9 @@ def 包成事件(d, 自号):
     """一条解好的消息 → OneBot 事件（MsgPush 和拉历史共用）。"""
     类 = d.get("类型号") or 0
     段们 = d.get("片段") or []
+    # 语音转写回执（0x210/61）：不是聊天消息，走 notice；协议端只拿去填信箱，不入消息历史
+    if 类 == 528 and (d.get("子类型号") or 0) == 61:
+        return _语音转写事件(d, 自号)
     # 文件消息（私聊 offline file / 群文件）：解出真实文件段就当聊天消息走，msgType 无关。
     # 真系统通知/控制推送/下载回执没有文件段，仍照旧被挡（照 NRM classifyMessageSurvival：有内容留）。
     有文件 = any((p.get("类型") == "文件") for p in 段们)
@@ -880,6 +942,25 @@ def 包成事件(d, 自号):
     if 卡片 and not 是群:
         ev["邀请卡片"] = {"群号": 卡片.get("群号") or 0, "seq": 卡片.get("seq") or 0}
     return ev
+
+
+def _语音转写事件(d, 自号):
+    """语音转写回执 → notice/ptt_trans。
+
+    只给协议端填转写信箱用：它没有消息 id 之外的聊天语义，别当消息投递，
+    更不能进消息历史（会按 mid 覆盖掉原语音那条的 _段，fetch_ptt_text 就再也取不到了）。
+    """
+    转 = d.get("转写") or {}
+    return {
+        "post_type": "notice",
+        "notice_type": "ptt_trans",
+        "time": d.get("时间") or 0,
+        "self_id": 自号,
+        "message_id": 转.get("msgId") or d.get("msgId") or 0,
+        "text": 转.get("文本") or "",
+        "user_id": d.get("发送者") or 0,
+        "group_id": d.get("群号") or 0,
+    }
 
 
 def 包转事件(根树, 自号):

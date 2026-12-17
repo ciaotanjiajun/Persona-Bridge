@@ -86,7 +86,8 @@ def _语音转文字(原, params):
             段 = (_json.loads(内容).get("段") or [])
         except Exception:                                        # noqa: BLE001
             段 = []
-    ptt = next((s for s in 段 if (s.get("类型") == "语音" or s.get("type") in ("record", "ptt"))), None)
+    ptt = next((s for s in 段 if (s.get("类型") in ("语音", "record", "ptt")
+                                  or s.get("type") in ("record", "ptt"))), None)
     if not ptt:
         return _错(1404, "这条消息里没有语音段")
 
@@ -126,10 +127,17 @@ def _语音转文字(原, params):
         return _错(1500, "%s 回包没给结果体" % cmd)
     内 = 造.解包(容_hex)
     err = 内.取varint(2) or 0
-    文号 = 9 if 类型 == 1 else 8
-    text = 内.取string(文号) or ""
     if err:
         return _错(err, "%s 被拒 errCode=%s" % (cmd, err))
+    文号 = 9 if 类型 == 1 else 8
+    text = 内.取string(文号) or ""
+    if not text:
+        # 同步回包只说「收到」（真机实测 65 字节、没有正文），
+        # 真正的文字走 MsgPush 0x210/61 推回来 → 在信箱等（协议端收包线程往那填）
+        import 转写信箱
+        text = 转写信箱.等(mid, 超时=float(params.get("超时") or 8.0))
+    if not text:
+        return _错(1501, "转写结果没推回来（服务端没给文字）", {"mid": mid})
     return _好({"text": text, "errCode": 0, "mid": mid, "是群": 是群})
 
 
