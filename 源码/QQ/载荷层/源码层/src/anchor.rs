@@ -252,12 +252,47 @@ impl 定位器 {
         Some(((v + base) as u64, used))
     }
 
+    /// 从 wrapper.node 的 ELF 程序头里找 PT_GNU_EH_FRAME 的运行时地址与长度。
+    ///
+    /// 不再写死版本偏移：3.2.36-55173 的 .eh_frame_hdr 在 0x17e20bc，
+    /// 3.2.35-54395 是 0x17bb2b4（readelf 实证）—— 写死哪个都会在换版本时定位到错表、
+    /// FDE 表读空，回退硬编码 RVA 又打不中（2026-12-17 真机日志实锤）。
+    /// PT_GNU_EH_FRAME = 0x6474e550，ELF64 程序头里 p_vaddr 在 +0x10、p_memsz 在 +0x28。
+    fn eh_frame_hdr(&self, 基址: u64) -> Option<(u64, u64)> {
+        const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
+        let 头 = MemoryOps::安全读进程(&self.pid, 基址, 0x1000).ok()?;
+        if 头.len() < 0x40 || &头[0..4] != b"\x7fELF" || 头[4] != 2 {
+            return None; // 只要 ELF64（wrapper.node 没有 32 位）
+        }
+        let e_phoff = u64::from_le_bytes(头.get(0x20..0x28)?.try_into().ok()?);
+        let e_phentsize = u16::from_le_bytes(头.get(0x36..0x38)?.try_into().ok()?) as usize;
+        let e_phnum = u16::from_le_bytes(头.get(0x38..0x3a)?.try_into().ok()?) as usize;
+        if e_phentsize < 0x38 || e_phnum == 0 || e_phnum > 0x100 {
+            return None;
+        }
+        let 表 = MemoryOps::安全读进程(&self.pid, 基址.wrapping_add(e_phoff),
+                                        e_phentsize * e_phnum).ok()?;
+        for i in 0..e_phnum {
+            let 偏 = i * e_phentsize;
+            let p_type = u32::from_le_bytes(表.get(偏..偏 + 4)?.try_into().ok()?);
+            if p_type == PT_GNU_EH_FRAME {
+                let p_vaddr = u64::from_le_bytes(表.get(偏 + 0x10..偏 + 0x18)?.try_into().ok()?);
+                let p_memsz = u64::from_le_bytes(表.get(偏 + 0x28..偏 + 0x30)?.try_into().ok()?);
+                if p_memsz == 0 {
+                    return None;
+                }
+                return Some((基址.wrapping_add(p_vaddr), p_memsz));
+            }
+        }
+        None
+    }
+
     /// .eh_frame_hdr 函数表：含地址的函数范围 (start, end)（照 SnowNative function_at）。
     fn eh_frame_函数入口(&self, 目标址: u64, 标签: &str) -> Option<u64> {
         let 基址 = MemoryOps::模块基址(&self.模块片段).ok()?;
-        // .eh_frame_hdr 段偏移（readelf 实证，wrapper.node 3.2.36-55173 固定）
-        let eh_hdr_addr = 基址.wrapping_add(0x17e20bc);
-        let 数据 = MemoryOps::安全读进程(&self.pid, eh_hdr_addr, 0x400000).ok()?; // 4MB 覆盖 FDE 表 (324720*8=2.5MB)
+        // .eh_frame_hdr 的运行时地址从 ELF 程序头现读（版本自适应，别再写死偏移）
+        let (eh_hdr_addr, eh_hdr_len) = self.eh_frame_hdr(基址)?;
+        let 数据 = MemoryOps::安全读进程(&self.pid, eh_hdr_addr, eh_hdr_len as usize).ok()?;
         let mut starts = self.eh_frame_starts(&数据, eh_hdr_addr);
         starts.sort_unstable();
         starts.dedup();
