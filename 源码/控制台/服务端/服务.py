@@ -619,14 +619,87 @@ def _监听地址(服务, 配=None):
     return 址
 
 
-def _自动():
-    """自动注入/登录的后台线程。"""
-    import time
+def _自动(操作锁):
+    """自动注入的后台线程：名单里有谁、号在跑、载荷没挂上 → 自己挂。
+
+    为什么是「线程 + 轮询 5 秒」而不是守护进程：注入是 ptrace，只能由
+    有人在这台机器上登录着的时候做；控制台活着＝人在，控制台关了就不该偷偷挂。
+
+    三件事必须同时成立才动手（缺一条都不许挂）：
+      ① 在自动注入名单里（控制台配置 `自动注入账号`，人的意思）
+      ② 没被手按过「卸载」（(pid, uin) 记号，QQ 重启换 pid 就失效）
+      ③ 抢得到操作锁（跟控制台上的手动注入/卸载串成一条，不并发上 ptrace）
+
+    2026-12-17 修：这段循环曾经被砍成一个 `sleep(60)` 空壳（`if True:` 底下
+    只剩注释和一句起线程），名单照读、开关照着能点，就是**永远不挂** ——
+    表现为「自动注入没生效，只能手点」。接回来的同时补了两条可诊断日志：
+    名单变更、ptrace_scope 挡住（这条以前一点声都没有）。
+    """
+    上次名单 = None
+    上次让路 = None
+    上次内核 = None
+    被内核挡过 = False          # 同一个 ptrace_scope=1 只报一次，别每 5 秒刷屏
     while True:
         try:
-            time.sleep(60)
-        except Exception:
-            pass
+            # 名单**每轮重读**：只在启动时读一次的话，控制台上把开关关掉，
+            # 卸载之后照旧按旧名单挂回去，看着像"关了还自动注入"。
+            白名单 = 自动注入白名单()
+            名单 = "、".join(白名单) or "空 · 点号后面的「自动注入」开关加进来"
+            if 名单 != 上次名单:
+                print("[自动] 自动注入名单：%s" % 名单, flush=True)
+                上次名单 = 名单
+            if not 白名单:
+                # 空名单＝谁都不挂（临时登自己的号时不该被接管）。名单一变会重新进来。
+                time.sleep(5)
+                continue
+
+            暂停 = 暂停自动注入()
+            待挂 = [a for a in 列清单() if str(a["账号"]) in 白名单]
+            待挂 = [a for a in 待挂 if (not a["已注入"]) or (not a.get("载荷在跑", True))]
+            让路 = sorted((a["pid"], str(a["账号"])) for a in 待挂
+                          if (a["pid"], str(a["账号"])) in 暂停)
+            待挂 = [a for a in 待挂 if (a["pid"], str(a["账号"])) not in 暂停]
+            if 让路 and 让路 != 上次让路:
+                print("[自动] 让路（手按过卸载）：%s"
+                      % "、".join("%s@%d" % (u, p) for p, u in 让路), flush=True)
+            上次让路 = 让路
+
+            if 待挂:
+                进程 = next((p for p in 主进程们() if p["pid"] == 待挂[0]["pid"]), None)
+                # 手动注入/卸载正在跑 → 这一轮不动手，等下一轮（不拿锁就并发 ptrace 会崩 QQ）
+                if 进程 and 操作锁.acquire(blocking=False):
+                    try:
+                        输出 = 处理一个(进程)
+                        print("[自动] " + 输出.replace("\n", " | "), flush=True)
+                        被内核挡过 = False
+                    except Exception as e:  # noqa: BLE001
+                        原因 = str(e)
+                        内核 = "ptrace"
+                        try:
+                            with open("/proc/sys/kernel/yama/ptrace_scope",
+                                      encoding="utf-8") as f:
+                                内核 = f.read().strip()
+                        except OSError:
+                            pass
+                        if "ptrace" in 原因 and 内核 not in ("0", "未知"):
+                            if not 被内核挡过:
+                                print("[自动] 注入被内核挡住：ptrace_scope=%s"
+                                      "（要 0 才允许 attach 别的进程）| 临时解："
+                                      "sudo sysctl -w kernel.yama.ptrace_scope=0"
+                                      % 内核, flush=True)
+                                被内核挡过 = True
+                        else:
+                            print("[自动] 失败：%s: %s"
+                                  % (type(e).__name__, 原因.replace("\n", " | ")), flush=True)
+                            被内核挡过 = False
+                    finally:
+                        操作锁.release()
+            elif 被内核挡过:
+                被内核挡过 = False
+        except Exception as e:  # noqa: BLE001
+            # 线程死了就永远不挂了，而且没人知道 —— 兜住，下一轮接着来。
+            print("[自动] 循环异常：%s: %s" % (type(e).__name__, e), flush=True)
+        time.sleep(5)
 
 
 def 网页(端口=0, 地址="", 开浏览器=True):
@@ -1508,9 +1581,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
     #   ① 在自动注入名单里（人的配置）
     #   ② 没被手按过「卸载」（人的临时意思，见 工具/注入.py 暂停自动注入()）
     #   ③ 抢得到操作锁（跟手动注入/卸载串成一条，不并发上 ptrace）
-    if True:
-
-        threading.Thread(target=_自动, daemon=True).start()
+    threading.Thread(target=_自动, args=(操作锁,), daemon=True).start()
 
     服 = ThreadingHTTPServer((地址, 端口), 处理)
     网址 = "http://%s:%d/" % (地址, 端口)
