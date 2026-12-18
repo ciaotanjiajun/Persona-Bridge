@@ -369,16 +369,28 @@ pub fn 全局装(目标: u64, 处理: 发包处理) -> Result<(), HookError> {
 
 /// 全局卸载发包钩子（回退：恢复原指令，全部）
 pub fn 全局卸() -> Result<(), HookError> {
+    // 发包 + 收包**都要还原**（2026-12-18 修）。
+    // 以前这里只遍历 装好的钩子（发包），收包钩子留在 OnMSFResponse 上没人管 ——
+    // 卸载后（镜像 dlclose 不掉，但服务已停）QQ 一旦收包就跳到失效跳板，真机 SIGSEGV：
+    // pc 0x672a5b5 / 0x672ae58 正好落在收包入口 0x672ae30 附近（tomb_1797535382854）。
+    let mut 任一 = false;
+    // 1) 收包钩子（单独一份，先还原）
+    if let Ok(mut g) = 装好的收包.lock() {
+        if let Some(mut h) = g.take() {
+            let _ = h.卸();
+            任一 = true;
+        }
+    }
+    // 2) 发包钩子
     if let Ok(mut g) = 装好的钩子.lock() {
-        let mut 任一 = false;
         for h in g.iter_mut() {
             let _ = h.卸();
             任一 = true;
         }
         g.clear();
-        if 任一 {
-            return Ok(());
-        }
+    }
+    if 任一 {
+        return Ok(());
     }
     Err(HookError::未安装)
 }

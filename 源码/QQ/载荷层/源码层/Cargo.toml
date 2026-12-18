@@ -3,9 +3,11 @@ name = "qq-payload"
 version = "0.1.0"
 edition = "2021"
 
+# cdylib = 注入用的载荷；rlib = 给 src/bin/离线定位.rs 这类离线工具链接
+# （焊底线：QQ 升级后先拿新版 wrapper.node 离线跑一遍，不碰真机）。
 [lib]
 name = "qq_payload"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 # 注入器 dlsym 依赖 qqhook_*_dynamic 导出符号，必须保留符号表（勿 strip）。
 [profile.release]

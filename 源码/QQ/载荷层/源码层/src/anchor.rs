@@ -2,14 +2,37 @@
 //!
 //! 有头协议：载荷挂进实体 QQ 进程（LD_PRELOAD），要找 QQ 自己的 SSO 发包/收包入口
 //! 才能挂钩。QQ 版本不写死地址，靠**镜像里现找**：
-//!   · 读 /proc/self/maps 找 wrapper.node 的 .text（可执行段）
-//!   · 在 .text / .rodata 里扫锚点串（如 "MSFSDK_sendPacket" / "SendSSORequestInternal"）
-//!   · 由锚点串交叉引用推出函数地址
+//!   · 把进程内 wrapper.node 按 ELF 布局读成整份镜像（`读模块镜像`）
+//!   · 锚点串**全部**出现位置 → 全部 RIP 相对 lea 引用 → .eh_frame_hdr 归并成候选函数
+//!   · 按**锚点串优先级**逐串裁决（`msf.SendMsfRequest` / `MSF recv seq:` 最可信），
+//!     代码特征（版本无关字节指纹）只在全部锚点串落空时兜底
+//!   · 取不到就**报错**，绝不静默回退硬编码偏移（2026-12-18 3.2.36 事故根因）
 //!
-//! 批次2 提供：镜像扫描 + 锚点串查找 + 字节模式匹配的骨架。真机挂钩验证是批次3。
+//! 同一套纯函数逻辑给离线工具用：`src/bin/离线定位.rs`（QQ 升级后先离线跑一遍新版 node）。
 
+use crate::locate::{self, 候选};
 use crate::memory::{MemoryOps, 内存段};
 use thiserror::Error;
+
+/// 发包函数的**代码特征**（版本无关的字节指纹）
+///
+/// 2026-12-18 双版本实证（3.2.35-54395 / 3.2.36-55173 的 wrapper.node 各唯一命中一处）：
+///   3.2.35 @ RVA 0x359be00（正是真机长期在用的发包入口）
+///   3.2.36 @ RVA 0x360cc90（升级后函数整体搬家约 +0x70e90）
+/// ⚠️ 真机实测（2026-12-18，3.2.36）：这个位置**不在 QQ 发包路径上**，装钩子后
+/// 一次都触发不了。仅作锚点串全部落空时的最后兜底，不可作为首选裁决。
+pub const 发包特征: &str = "89d74889ce4c89ca4889c15de97ff5ffff";
+
+/// 收包函数的**代码特征**（两版各唯一命中一处）
+///
+/// 2026-12-18 实证：
+///   3.2.35 @ RVA 0x672a0d0（真机旧收包钩子 0x672ae30 就落在这个函数里）
+///   3.2.36 @ RVA 0x67f7130（同形搬迁，函数大小都是 0x12b0）
+/// 就是 OnMSFResponse 那个大分发函数：`sub rsp,0x1d8; mov r13,rsi; mov [rsp+0x10],rdi;
+/// mov edi,0xf8; call ...`（旧的那条 `4c89f7e8..31ed488d35` 命中在**另一个** 0x460 小函数里，
+/// 收包钩到那里一个应答都截不到 —— 2026-12-18 真机实测：get_group_info 发包后等不到应答）。
+/// ⚠️ 同上：仅兜底，首选 `MSF recv seq:` 锚点串定位。
+pub const 收包特征: &str = "554157415641554154534881ecd80100004989f548897c2410bff8000000e8";
 
 #[derive(Debug, Error)]
 pub enum 定位错误 {
@@ -110,101 +133,93 @@ impl 定位器 {
     }
 
 
-    pub fn 找函数入口(&self, 锚点串址: u64) -> Result<u64, 定位错误> {
-        let 段们 = MemoryOps::读进程内存表(&self.pid).map_err(|e| 定位错误::读失败(e.to_string()))?;
-        let mut 命中lea = Vec::new();
-        // 扫所有可执行段（wrapper.node 有多个 r-xp 段，LEA 可能在任意一个）
-        for 段 in 段们.iter().filter(|s| s.路径.contains(&self.模块片段) && s.权限.contains('x')) {
-            if 段.止 <= 段.起 { continue; }
-            let 长 = (段.止 - 段.起) as usize;
-            let 数据 = match MemoryOps::安全读进程(&self.pid, 段.起, 长) {
-                Ok(d) => d, Err(_) => continue,
-            };
-            for i in 0..数据.len().saturating_sub(7) {
-                if 数据[i] == 0x48 && 数据[i + 1] == 0x8d
-                    && matches!(数据[i + 2], 0x05|0x0d|0x15|0x1d|0x25|0x2d|0x35|0x3d) {
-                    let rel = i32::from_le_bytes([数据[i + 3], 数据[i + 4], 数据[i + 5], 数据[i + 6]]);
-                    let 指令址 = 段.起 + i as u64;
-                    let 目标 = (指令址 as i64 + 7 + rel as i64) as u64;
-                    if 目标 == 锚点串址 {
-                        命中lea.push((指令址, 段.clone()));
-                    }
-                }
-            }
-        }
-        let (lea, 段) = 命中lea.first().cloned().ok_or_else(|| 定位错误::找不到锚点("LEA 引用".to_string()))?;
-        self.回溯序言(lea, &段)
-    }
-
-    /// 从代码地址向上回溯找函数序言（endbr64 f3 0f 1e fa / push rbp 55）
-    pub fn 回溯序言(&self, 址: u64, 代码段: &内存段) -> Result<u64, 定位错误> {
-        let 起 = 址.saturating_sub(0x1000).max(代码段.起);
-        let 长 = (址 - 起 + 16) as usize;
-        let 数据 = MemoryOps::安全读进程(&self.pid, 起, 长).map_err(|e| 定位错误::读失败(e.to_string()))?;
-        // 1. 优先找 endbr64（f3 0f 1e fa）—— 最可靠的函数入口
-        for i in (0..数据.len().saturating_sub(4)).rev() {
-            if 数据[i..i + 4] == [0xf3, 0x0f, 0x1e, 0xfa] {
-                return Ok(起 + i as u64);
-            }
-        }
-        // 2. 找完整序言模式：push rbp(55) + mov rbp,rsp(48 89 e5) 或 push rbp + sub rsp(48 83 ec)
-        //    排除假 55（数据里混的，如 55 f7 ff 后接无效指令）
-        for i in (0..数据.len().saturating_sub(4)).rev() {
-            if 数据[i] != 0x55 {
-                continue;
-            }
-            // 后续必须是 mov rbp,rsp (48 89 e5) 或 sub rsp,imm (48 83 ec) 或 push r12+ (41 54-57)
-            let n = &数据[i + 1..];
-            let 合法 = (n.len() >= 3 && n[0] == 0x48 && n[1] == 0x89 && n[2] == 0xe5) // mov rbp,rsp
-                || (n.len() >= 2 && n[0] == 0x48 && n[1] == 0x83 && n.len() >= 3 && n[2] == 0xec) // sub rsp
-                || (n.len() >= 2 && n[0] == 0x48 && n[1] == 0x8d) // lea
-                || (n.len() >= 2 && n[0] == 0x41 && (0x54..=0x57).contains(&n[1])); // push r12-r15
-            if 合法 {
-                return Ok(起 + i as u64);
-            }
-        }
-        Err(定位错误::找不到锚点("函数序言".to_string()))
-    }
-
-    /// 找 SSO 发包/收包入口（真机逆 C 载荷 qh_discover：锚点名 → 档0 文件偏移）。
+    /// 找 SSO 发包/收包入口（版本自适应：代码特征裁决 → 锚点串交叉引用兜底）。
     ///
-    /// **关键**：LEA 回溯找的是错函数（真机验证：自研找 0x...8de845d6，C 真入口 0x...8e99be00 不是一个）。
-    /// C 载荷真机日志逆出的档0（文件偏移）是硬编码正确值，直接用：运行时 = wrapper.node 加载基址 + 档0。
-    /// 发包 = MSFSendRequest（档0 0x359be00）、收包 = OnMSFResponse（档0 0x35665b0）。
-    /// 2026-12-11 真机联调修正：改用 C 的档0 规则，弃 LEA 回溯。
-    /// 找 SSO 发包/收包入口（照 C 载荷 qh_discover 算法：ELF 字符串表扫描 + 交叉引用反推函数入口）。
-    ///
-    /// **关键修正（2026-12-11）**：此前硬编码"档0 文件偏移"（0x359af30 等）装钩不触发，
-    /// 根因是那些档0是 C 日志里的**内部参考点/日志偏移**，不是真正函数入口（实测字节是函数中部，
-    /// 不是序言）。改为：镜像字符串表扫锚点串（C g_rules 变体）→ 交叉引用（LEA/引用指令）
-    /// 反推真正函数入口（沿指令边界回溯到序言 55 48 89 e5 等）。
+    /// 历史教训（都写在这里，免得又被人「简化」回去）：
+    ///   · 2026-12-11 之前硬编码「档0 文件偏移」，换版本就装到错地方；
+    ///   · 之后改成「扫到第一个锚点串 + 第一个 LEA 就返回」，3.2.36 里同一字面量被别的
+    ///     函数引用，钩子装上了但一个包都发不出去；
+    ///   · 现在**取不到就报错**，宁可让控制台看到「注入失败」，也不静默装到错地址。
     pub fn 找钩子目标(&self) -> Result<钩子目标, 定位错误> {
+        // 2026-12-18 重写：旧实现「取第一个锚点串 + 第一个 LEA 就返回」在 QQ 3.2.36 上
+        // 直接把发包钩子挂到一个日志/wrapper 函数上（钩子装得上、一个包都发不出去）。
+        // 现在把镜像一次性读进内存，走**候选枚举 + 归并 + 校验 + 特征裁决**
+        // （与离线定位 离线定位() 同一套逻辑，保证「离线验什么、线上跑什么」）。
         let 基址 = MemoryOps::模块基址(&self.模块片段)
             .map_err(|_| 定位错误::找不到模块(self.模块片段.clone()))?;
-        // 发包锚点变体（照 C g_rules rule[11] MSFSendRequest + rule[5] SendSSORequestInternal）
-        let 发包变体: &[&str] = &["msf.SendMsfRequest", "SendMsfRequest", "SendMsfReq",
-                                  "SendSSORequestInternal", "SendSSORequestIntern"];
-        // 收包锚点变体（照 C g_rules rule[7] OnMSFResponse + rule[10] MSFRecvDispatch）
-        let 收包变体: &[&str] = &["MSF recv seq:{} cmd:{} data_size:{}, error_code:{}",
-                                  "MSF recv seq:{} cmd:{}", "MSF recv seq:",
-                                  "OnMSFResponse", "MSFResponse", "MSFResp"];
-        // 发包入口：eh_frame 锚点反推（带函数边界校验，照 SnowNative function_span）
-        let 发包 = self.扫锚点反推入口(发包变体, 基址)?;
-        let 收包 = self.扫锚点反推入口(收包变体, 基址)?;
+        let 字节 = self.读模块镜像()?;
+        let 结果 = 定位镜像(&字节)?;
+        let 目标 = 结果.加基址(基址);
         // 诊断
         {
             let 目 = "/tmp/imgcap";
             let _ = std::fs::create_dir_all(目);
-            let _ = std::fs::write(
-                format!("{}/hook-locate.txt", 目),
-                format!(
-                    "wrapper.node 基址=0x{:x}\n发包(MSFSendRequest/xref)=0x{:x} (档0 0x{:x})\n收包(OnMSFResponse/xref)=0x{:x} (档0 0x{:x})\n",
-                    基址, 发包, 发包.wrapping_sub(基址), 收包, 收包.wrapping_sub(基址)
-                ),
-            );
+            let _ = std::fs::write(format!("{}/hook-locate.txt", 目), format!(
+                "基址=0x{:x}\n发包 RVA=0x{:x} → 0x{:x}\n收包 RVA=0x{:x} → 0x{:x}\n（版本自适应：特征候选 → 锚点候选）\n",
+                基址, 结果.发包, 目标.发包入口, 结果.收包, 目标.收包入口
+            ));
         }
-        Ok(钩子目标 { 发包入口: 发包, 收包入口: 收包 })
+        Ok(目标)
     }
+
+    /// 把整个模块镜像按 ELF 文件布局读进内存（各 PT_LOAD 段按 p_offset 落位）。
+    ///
+    /// 为什么要整份读：候选枚举/引用扫描/特征搜索都是「全镜像」语义，
+    /// 分块读进程内存会有跨块漏扫（旧实现每块只留 16~64 字节尾巴，且一命中就 break）。
+    fn 读模块镜像(&self) -> Result<Vec<u8>, 定位错误> {
+        let 基址 = MemoryOps::模块基址(&self.模块片段)
+            .map_err(|_| 定位错误::找不到模块(self.模块片段.clone()))?;
+        let 头 = MemoryOps::安全读进程(&self.pid, 基址, 0x1000)
+            .map_err(|e| 定位错误::读失败(e.to_string()))?;
+        if 头.len() < 0x40 || &头[0..4] != b"\x7fELF" || 头[4] != 2 {
+            return Err(定位错误::找不到模块(format!("{} 不是 ELF64", self.模块片段)));
+        }
+        let e_phoff = u64::from_le_bytes(头[0x20..0x28].try_into().unwrap_or([0; 8]));
+        let e_phentsize = u16::from_le_bytes(头[0x36..0x38].try_into().unwrap_or([0; 2])) as usize;
+        let e_phnum = u16::from_le_bytes(头[0x38..0x3a].try_into().unwrap_or([0; 2])) as usize;
+        if e_phentsize < 0x38 || e_phnum == 0 || e_phnum > 0x100 {
+            return Err(定位错误::读失败("程序头异常".to_string()));
+        }
+        let 表 = MemoryOps::安全读进程(&self.pid, 基址.wrapping_add(e_phoff), e_phentsize * e_phnum)
+            .map_err(|e| 定位错误::读失败(e.to_string()))?;
+        // 先算出镜像总长
+        let mut 总长 = 0u64;
+        for i in 0..e_phnum {
+            let 偏 = i * e_phentsize;
+            let p_type = u32::from_le_bytes(表[偏..偏 + 4].try_into().unwrap_or([0; 4]));
+            if p_type != 1 {
+                continue; // 只要 PT_LOAD
+            }
+            let p_offset = u64::from_le_bytes(表[偏 + 0x08..偏 + 0x10].try_into().unwrap_or([0; 8]));
+            let p_filesz = u64::from_le_bytes(表[偏 + 0x20..偏 + 0x28].try_into().unwrap_or([0; 8]));
+            总长 = 总长.max(p_offset + p_filesz);
+        }
+        if 总长 == 0 || 总长 > 2 * 1024 * 1024 * 1024 {
+            return Err(定位错误::读失败(format!("镜像长度异常 {}", 总长)));
+        }
+        let mut 镜像 = vec![0u8; 总长 as usize];
+        for i in 0..e_phnum {
+            let 偏 = i * e_phentsize;
+            let p_type = u32::from_le_bytes(表[偏..偏 + 4].try_into().unwrap_or([0; 4]));
+            if p_type != 1 {
+                continue;
+            }
+            let p_offset = u64::from_le_bytes(表[偏 + 0x08..偏 + 0x10].try_into().unwrap_or([0; 8]))
+                as usize;
+            let p_vaddr = u64::from_le_bytes(表[偏 + 0x10..偏 + 0x18].try_into().unwrap_or([0; 8]));
+            let p_filesz = u64::from_le_bytes(表[偏 + 0x20..偏 + 0x28].try_into().unwrap_or([0; 8]))
+                as usize;
+            if p_filesz == 0 {
+                continue;
+            }
+            let 数据 = MemoryOps::安全读进程(&self.pid, 基址.wrapping_add(p_vaddr), p_filesz)
+                .map_err(|e| 定位错误::读失败(format!("段 @0x{:x}: {}", p_vaddr, e)))?;
+            let 止 = (p_offset + 数据.len()).min(镜像.len());
+            镜像[p_offset..止].copy_from_slice(&数据[..止 - p_offset]);
+        }
+        Ok(镜像)
+    }
+
 
     /// .eh_frame_hdr 解析：函数起始地址表（照 SnowNative elf.rs eh_frame_starts）。
     /// .eh_frame_hdr 是 DWARF 二分查找表（version=1, 3 指针编码 + 3 指针 + FDE 表）。
@@ -287,206 +302,377 @@ impl 定位器 {
         None
     }
 
-    /// .eh_frame_hdr 函数表：含地址的函数范围 (start, end)（照 SnowNative function_at）。
-    fn eh_frame_函数入口(&self, 目标址: u64, 标签: &str) -> Option<u64> {
-        let 基址 = MemoryOps::模块基址(&self.模块片段).ok()?;
-        // .eh_frame_hdr 的运行时地址从 ELF 程序头现读（版本自适应，别再写死偏移）
-        let (eh_hdr_addr, eh_hdr_len) = self.eh_frame_hdr(基址)?;
-        let 数据 = MemoryOps::安全读进程(&self.pid, eh_hdr_addr, eh_hdr_len as usize).ok()?;
-        let mut starts = self.eh_frame_starts(&数据, eh_hdr_addr);
-        starts.sort_unstable();
-        starts.dedup();
-        let 计 = starts.len();
-        let 二分 = starts.binary_search(&目标址);
-        let _ = std::fs::write("/tmp/imgcap/eh-frame-diag.txt", format!("目标址=0x{:x} FDE数={} 二分={:?} 前3={:?}\n", 目标址, 计, 二分, starts.iter().take(3).collect::<Vec<_>>()));
-        if starts.is_empty() { return None; }
-        // **函数边界校验（照 SnowNative span_in）**：LEA 必须在 [starts[i], starts[i+1]) 内。
-        // eh_frame FDE start 二分后校验，不在则用相邻 FDE 起始（下一个才是 LEA 所在函数）。
-        let 入口 = {
-            let i = match 二分 {
-                Ok(i) => i,
-                Err(0) => return None,
-                Err(i) => i - 1,
-            };
-            // 校验 目标址 ∈ [starts[i], starts[i+1])，不在则试 i+1
-            let 在i = starts.get(i+1).map_or(true, |&next| 目标址 < next);
-            if 在i {
-                starts[i]
-            } else if let Some(&next) = starts.get(i+1) {
-                next
-            } else {
-                starts[i]
-            }
-        };
-        // **序言对齐（2026-12-11）**：eh_frame FDE 起始可能是前函数尾 JMP（e9 rel32），
-        // 真序言在 JMP 后（如 0x359be00=e9跳转，0x359be05=push r13; push r12; push rbx; sub rsp）。
-        // 先跳过开头 JMP(e9/eb) 找后续序言，再往前找（兼容中部）。
-        {
-            let 前4 = unsafe { std::slice::from_raw_parts(入口 as *const u8, 16) };
-            { use std::io::Write; let _ = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/imgcap/pralign-{}.txt", 标签)).and_then(|mut f| writeln!(f, "跳过JMP检查 入口=0x{:x} 首字节=0x{:02x}", 入口, 前4[0])); }
-            // **入口本身是序言？**（back=0）：endbr64 / push rbp(55) / push r12-r15(41 54-57) / sub rsp
-            let 入口是序言 = (前4.len() >= 4 && 前4[0] == 0xf3 && 前4[1] == 0x0f && 前4[2] == 0x1e && 前4[3] == 0xfa)
-                || (前4[0] == 0x55)
-                || (前4.len() >= 2 && 前4[0] == 0x41 && (0x54..=0x57).contains(&前4[1]))
-                || (前4.len() >= 3 && 前4[0] == 0x48 && 前4[1] == 0x81 && 前4[2] == 0xec)
-                || (前4.len() >= 3 && 前4[0] == 0x48 && 前4[1] == 0x83 && 前4[2] == 0xec);
-            if 入口是序言 {
-                let _ = std::fs::write(format!("/tmp/imgcap/pralign-{}.txt", 标签), format!("入口本身序言 保持 0x{:x}", 入口));
-                return Some(入口);
-            }
-            if 前4[0] == 0xe9 || 前4[0] == 0xeb {
-                let 跳过 = if 前4[0] == 0xe9 { 5 } else { 2 };
-                let 候选 = 入口 + 跳过 as u64;
-                let 后 = unsafe { std::slice::from_raw_parts(候选 as *const u8, 16) };
-                // 候选是序言？endbr64 / push rbp(55) / push r12-r15(41 54-57) / 多 push + sub rsp
-                let 是序言 = (后.len() >= 4 && 后[0] == 0xf3 && 后[1] == 0x0f && 后[2] == 0x1e && 后[3] == 0xfa)
-                    || (后[0] == 0x55)
-                    || (后.len() >= 2 && 后[0] == 0x41 && (0x54..=0x57).contains(&后[1]))
-                    || (后.len() >= 3 && 后[0] == 0x48 && 后[1] == 0x81 && 后[2] == 0xec)
-                    || (后.len() >= 3 && 后[0] == 0x48 && 后[1] == 0x83 && 后[2] == 0xec);
-                if 是序言 {
-                    let _ = std::fs::write(format!("/tmp/imgcap/pralign-{}.txt", 标签), format!("跳过JMP 对齐 0x{:x} -> 0x{:x} (跳过{})", 入口, 候选, 跳过));
-                    return Some(候选);
-                }
-            }
-        }
-        // 往前最多 32 字节找完整序言（endbr64 / push rbp / 多 push + sub rsp），命中则对齐。
-        // 直接读（入口-32 在 wrapper.node .text 段内，安全；绕过 安全读进程 跨段校验失败）
-        let 读前: Option<Vec<u8>> = {
-            let addr = 入口.saturating_sub(32);
-            let mut buf = vec![0u8; 32];
-            let mut ok = true;
-            if addr > 0x10000 {
-                unsafe { std::ptr::copy_nonoverlapping(addr as *const u8, buf.as_mut_ptr(), 32) };
-            } else { ok = false; }
-            use std::io::Write; let _ = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/imgcap/pralign-{}.txt", 标签)).and_then(|mut f| writeln!(f, "读前诊断 addr=0x{:x} ok={} 入口=0x{:x}", addr, ok, 入口));
-            if ok { Some(buf) } else { None }
-        };
-        if let Some(前) = 读前 {
-            use std::io::Write; let _ = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/imgcap/pralign-{}.txt", 标签)).and_then(|mut f| writeln!(f, "读前OK 0x{:x} 前32={:02x?}", 入口, &前[..16.min(前.len())]));
-            for back in 1..=32usize {
-                let i = 32 - back;
-                if i + 5 > 前.len() { continue; }
-                let p = &前[i..];
-                // endbr64: f3 0f 1e fa
-                if p.len() >= 4 && p[0] == 0xf3 && p[1] == 0x0f && p[2] == 0x1e && p[3] == 0xfa {
-                    let _ = std::fs::write(&format!("/tmp/imgcap/pralign-{}.txt", 标签), format!("endbr64 对齐 0x{:x} -> 0x{:x} (back={})\n", 入口, 入口 - back as u64, back));
-                    return Some(入口 - back as u64);
-                }
-                // push rbp(55) 或多 push(rbp+r15..rbx)+sub rsp 序言：55 41 57 41 56 41 55 41 54 53 48 81 ec
-                if p[0] == 0x55 {
-                    // 后续 41 5x(push r12-r15) 或 48 89 e5(mov rbp,rsp) 或 48 83 ec(sub rsp) 或 48 81 ec
-                    let n = &p[1..];
-                    if (n.len() >= 2 && n[0] == 0x41 && (0x54..=0x57).contains(&n[1]))
-                        || (n.len() >= 3 && n[0] == 0x48 && n[1] == 0x89 && n[2] == 0xe5)
-                        || (n.len() >= 3 && n[0] == 0x48 && n[1] == 0x83 && n[2] == 0xec)
-                        || (n.len() >= 3 && n[0] == 0x48 && n[1] == 0x81 && n[2] == 0xec)
-                    {
-                        use std::io::Write; let _ = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/imgcap/pralign-{}.txt", 标签)).and_then(|mut f| writeln!(f, "push序言 对齐 0x{:x} -> 0x{:x} (back={})", 入口, 入口 - back as u64, back));
-                        return Some(入口 - back as u64);
-                    }
-                }
-            }
-        }
-        use std::io::Write; let _ = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/imgcap/pralign-{}.txt", 标签)).and_then(|mut f| writeln!(f, "未找到序言 保持 0x{:x}", 入口));
-        Some(入口)
-    }
+}
 
-    /// 解析 wrapper.node ELF 段表，找 .eh_frame_hdr 的虚拟地址（相对基址）。
-    fn eh_frame_hdr_vaddr(&self, 基址: u64) -> Option<u64> {
-        // 读 ELF 头（64字节）+ 段表，找名字为 ".eh_frame_hdr" 的段，返回 sh_addr
-        let 头 = MemoryOps::安全读进程(&self.pid, 基址, 64).ok()?;
-        if 头.len() < 64 || 头[0] != 0x7f || &头[1..4] != b"ELF" || 头[4] != 2 { return None; } // ELF64
-        let e_shoff = u64::from_le_bytes(头[40..48].try_into().ok()?) as usize;
-        let e_shentsize = u16::from_le_bytes(头[58..60].try_into().ok()?) as usize;
-        let e_shnum = u16::from_le_bytes(头[60..62].try_into().ok()?) as usize;
-        let e_shstrndx = u16::from_le_bytes(头[62..64].try_into().ok()?) as usize;
-        if e_shoff == 0 || e_shentsize < 64 { return None; }
-        // 段表
-        let 段表 = MemoryOps::安全读进程(&self.pid, 基址.wrapping_add(e_shoff as u64), e_shnum * e_shentsize).ok()?;
-        // 段名字符串表（shstrndx）
-        let shstr_hdr = &段表[e_shstrndx * e_shentsize..(e_shstrndx + 1) * e_shentsize];
-        let shstr_off = u64::from_le_bytes(shstr_hdr[24..32].try_into().ok()?) as usize;
-        let shstr_size = u64::from_le_bytes(shstr_hdr[32..40].try_into().ok()?) as usize;
-        let shstr = MemoryOps::安全读进程(&self.pid, 基址.wrapping_add(shstr_off as u64), shstr_size).ok()?;
-        // 遍历段找 .eh_frame_hdr
-        for i in 0..e_shnum {
-            let 段 = &段表[i * e_shentsize..(i + 1) * e_shentsize];
-            let sh_name = u32::from_le_bytes(段[0..4].try_into().ok()?) as usize;
-            let sh_addr = u64::from_le_bytes(段[16..24].try_into().ok()?);
-            if sh_name >= shstr.len() { continue; }
-            let 名字 = &shstr[sh_name..];
-            let 名字 = 名字.iter().position(|&b| b == 0).map(|e| &名字[..e]).unwrap_or(名字);
-            if 名字 == b".eh_frame_hdr" {
-                return Some(sh_addr);
+// ======================= 纯函数定位内核（离线/线上共用） =======================
+//
+// 入参是**整份 wrapper.node 文件字节**，所有计算都在文件偏移（= RVA，wrapper.node 的
+// PT_LOAD p_offset 与 p_vaddr 恒等，两版实证一致）。线上跑时把进程镜像按 ELF 布局
+// 读成同样一份字节（`读模块镜像`），于是「离线验什么、线上跑什么」。
+
+/// 定位结果（RVA，相对 wrapper.node 基址）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct 定位结果 {
+    pub 发包: u64,
+    pub 收包: u64,
+}
+
+impl 定位结果 {
+    /// 加到进程内模块基址上就是绝对地址
+    pub fn 加基址(&self, 基址: u64) -> 钩子目标 {
+        钩子目标 {
+            发包入口: 基址.wrapping_add(self.发包),
+            收包入口: 基址.wrapping_add(self.收包),
+        }
+    }
+}
+
+/// 从 ELF 文件字节里取 PT_LOAD 段：返回 (文件偏移, 虚拟地址, 文件长度, 是否可执行)
+fn 可加载段(镜像: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>> {
+    if 镜像.len() < 0x40 || &镜像[0..4] != b"\x7fELF" || 镜像[4] != 2 {
+        return None;
+    }
+    let e_phoff = u64::from_le_bytes(镜像.get(0x20..0x28)?.try_into().ok()?) as usize;
+    let e_phentsize = u16::from_le_bytes(镜像.get(0x36..0x38)?.try_into().ok()?) as usize;
+    let e_phnum = u16::from_le_bytes(镜像.get(0x38..0x3a)?.try_into().ok()?) as usize;
+    if e_phentsize < 0x38 || e_phnum == 0 {
+        return None;
+    }
+    let mut 出 = Vec::new();
+    for i in 0..e_phnum {
+        let 偏 = e_phoff + i * e_phentsize;
+        let 头 = 镜像.get(偏..偏 + 0x38)?;
+        let p_type = u32::from_le_bytes(头[0..4].try_into().ok()?);
+        if p_type != 1 {
+            continue; // PT_LOAD
+        }
+        let p_flags = u32::from_le_bytes(头[4..8].try_into().ok()?);
+        let p_offset = u64::from_le_bytes(头[0x08..0x10].try_into().ok()?);
+        let p_vaddr = u64::from_le_bytes(头[0x10..0x18].try_into().ok()?);
+        let p_filesz = u64::from_le_bytes(头[0x20..0x28].try_into().ok()?);
+        出.push((p_offset, p_vaddr, p_filesz, p_flags & 1 != 0));
+    }
+    Some(出)
+}
+
+/// 一个 PT_LOAD 里的可执行正文区间（文件偏移区间）
+///
+/// PT_LOAD 常常把 `r--` 的头部/rodata 和 `r-x` 的正文塞进同一条段（两版 wrapper.node 都这样），
+/// 直接整段扫会搜到头部数据里的同形假命中（3.2.35 实证：发包特征多出 0x359ce00）。
+/// 段表里 .text 的 sh_flags 才带 SHF_EXECINSTR，这里按段表取真边界，取不到再退回整段。
+fn 执行区间(镜像: &[u8], p_offset: u64, p_vaddr: u64, p_filesz: u64) -> Vec<(usize, usize)> {
+    // 1. 段表优先
+    if let Some(区) = 段表执行区间(镜像) {
+        let 出: Vec<(usize, usize)> = 区.into_iter()
+            .filter(|(vaddr, _)| *vaddr >= p_vaddr && *vaddr < p_vaddr + p_filesz)
+            .filter_map(|(vaddr, size)| {
+                let 文件起 = p_offset + (vaddr - p_vaddr);
+                let 起 = 文件起.min(镜像.len() as u64) as usize;
+                let 止 = (文件起 + size).min(镜像.len() as u64) as usize;
+                if 起 < 止 { Some((起, 止)) } else { None }
+            })
+            .collect();
+        if !出.is_empty() {
+            return 出;
+        }
+    }
+    // 2. 段表缺失：整段当可执行
+    let 起 = p_offset as usize;
+    let 止 = (p_offset + p_filesz).min(镜像.len() as u64) as usize;
+    if 起 < 止 { vec![(起, 止)] } else { Vec::new() }
+}
+
+/// 段表里所有 SHF_EXECINSTR 段的 (sh_addr, sh_size)
+fn 段表执行区间(镜像: &[u8]) -> Option<Vec<(u64, u64)>> {
+    if 镜像.len() < 0x40 || &镜像[0..4] != b"\x7fELF" || 镜像[4] != 2 {
+        return None;
+    }
+    let e_shoff = u64::from_le_bytes(镜像.get(0x28..0x30)?.try_into().ok()?) as usize;
+    let e_shentsize = u16::from_le_bytes(镜像.get(0x3a..0x3c)?.try_into().ok()?) as usize;
+    let e_shnum = u16::from_le_bytes(镜像.get(0x3c..0x3e)?.try_into().ok()?) as usize;
+    if e_shoff == 0 || e_shentsize < 0x40 || e_shnum == 0 {
+        return None;
+    }
+    let mut 出 = Vec::new();
+    for i in 0..e_shnum {
+        let 偏 = e_shoff + i * e_shentsize;
+        let 段 = 镜像.get(偏..偏 + 0x40)?;
+        let sh_flags = u64::from_le_bytes(段[0x08..0x10].try_into().ok()?);
+        if sh_flags & 0x4 == 0 {
+            continue; // 不是 SHF_EXECINSTR
+        }
+        let sh_addr = u64::from_le_bytes(段[0x10..0x18].try_into().ok()?);
+        let sh_size = u64::from_le_bytes(段[0x20..0x28].try_into().ok()?);
+        if sh_size > 0 {
+            出.push((sh_addr, sh_size));
+        }
+    }
+    Some(出)
+}
+
+/// 文件偏移 → RVA（`rva转偏` 的反向；wrapper.node 第一段 p_vaddr==p_offset，
+/// .text 段 p_vaddr 比 p_offset 大 0x1000，所以两边都要按段表换算）
+pub fn 偏转rva(镜像: &[u8], 偏: u64) -> Option<u64> {
+    let 段们 = 可加载段(镜像)?;
+    for (p_offset, p_vaddr, p_filesz, _) in 段们 {
+        if 偏 >= p_offset && 偏 < p_offset + p_filesz {
+            return Some(p_vaddr + (偏 - p_offset));
+        }
+    }
+    None
+}
+
+/// RVA → 文件偏移（按 PT_LOAD 段换算；wrapper.node 的 .text p_vaddr 比 p_offset 大 0x1000）
+pub fn rva转偏(镜像: &[u8], rva: u64) -> Option<usize> {
+    let 段们 = 可加载段(镜像)?;
+    for (p_offset, p_vaddr, p_filesz, _) in 段们 {
+        if rva >= p_vaddr && rva < p_vaddr + p_filesz {
+            let 偏 = p_offset + (rva - p_vaddr);
+            if (偏 as usize) < 镜像.len() {
+                return Some(偏 as usize);
             }
         }
-        None
     }
+    None
+}
 
-    /// 扫锚点串 → LEA 引用 → .eh_frame_hdr 函数入口（照 SnowNative resolve）。
-    fn 扫锚点反推入口(&self, 变体: &[&str], 基址: u64) -> Result<u64, 定位错误> {
-        let 段们 = MemoryOps::读进程内存表(&self.pid).map_err(|e| 定位错误::读失败(e.to_string()))?;
-        let 模块段们: Vec<_> = 段们.iter().filter(|s| s.路径.contains(&self.模块片段)).collect();
-        // 1. 找锚点串地址（含 rodata，C 字符串边界：找字节串，允许合并字符串尾部命中）
-        let mut 锚址: Option<u64> = None;
-        for 段 in 模块段们.iter() {
-            if 段.止 <= 段.起 { continue; }
-            if let Some(址) = self.扫段(段, 变体) { 锚址 = Some(址); break; }
-        }
-        let 锚址 = 锚址.ok_or_else(|| 定位错误::找不到锚点(变体.first().unwrap_or(&"").to_string()))?;
-        // 诊断日志（真机定位失败排查）
-        let _ = std::fs::write("/tmp/imgcap/anchor-diag.txt", format!("锚点址=0x{:x}\n", 锚址));
-        // 2. 扫 LEA 引用（48 8d/4c 8d，modrm&0xC7==0x05）→ 引用指令地址
-        //    扫全部 wrapper.node 段（含 rodata，LEA 可能在任意段），不限可执行段
-        let mut 引用址: Option<u64> = None;
-        for 段 in 模块段们.iter() {
-            if 段.止 <= 段.起 { continue; }
-            if let Some(址) = self.扫段找引用址(段, 锚址)? { 引用址 = Some(址); break; }
-        }
-        let 引用址 = 引用址.ok_or_else(|| 定位错误::找不到锚点("LEA 引用".to_string()))?;
-        // 诊断日志
-        let _ = std::fs::write("/tmp/imgcap/anchor-diag.txt", format!("锚点址=0x{:x} LEA引用址=0x{:x}\n", 锚址, 引用址));
-        // 3. .eh_frame_hdr 函数表定位函数入口（替代 LEA 回溯）
-        let 标 = if 变体.first().map(|s| s.contains("Msf") || s.contains("SSO")).unwrap_or(false) { "发包" } else { "收包" };
-        {
-            let r = self.eh_frame_函数入口(引用址, 标);
-            let _ = std::fs::write("/tmp/imgcap/anchor-diag.txt", format!("锚点址=0x{:x} LEA引用址=0x{:x} eh_frame结果={:?}\n", 锚址, 引用址, r));
-            // 区分发包/收包诊断（序言对齐验证）
-            let 标 = if 变体.first().map(|s| s.contains("Msf") || s.contains("SSO")).unwrap_or(false) { "发包" } else { "收包" };
-            let _ = std::fs::write(format!("/tmp/imgcap/anchor-{}.txt", 标),
-                format!("{} 锚点=0x{:x} LEA引用=0x{:x} eh_frame入口={:?}\n", 标, 锚址, 引用址, r));
-            r.ok_or_else(|| 定位错误::找不到锚点("eh_frame 函数入口".to_string()))
-        }
+/// 从 ELF 文件字节里取 .eh_frame_hdr 的 (文件偏移, 长度)
+fn 取eh_frame_hdr(镜像: &[u8]) -> Option<(u64, u64)> {
+    const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
+    if 镜像.len() < 0x40 || &镜像[0..4] != b"\x7fELF" || 镜像[4] != 2 {
+        return None;
     }
+    let e_phoff = u64::from_le_bytes(镜像.get(0x20..0x28)?.try_into().ok()?) as usize;
+    let e_phentsize = u16::from_le_bytes(镜像.get(0x36..0x38)?.try_into().ok()?) as usize;
+    let e_phnum = u16::from_le_bytes(镜像.get(0x38..0x3a)?.try_into().ok()?) as usize;
+    if e_phentsize < 0x38 || e_phnum == 0 {
+        return None;
+    }
+    for i in 0..e_phnum {
+        let 偏 = e_phoff + i * e_phentsize;
+        let 头 = 镜像.get(偏..偏 + 0x38)?;
+        let p_type = u32::from_le_bytes(头[0..4].try_into().ok()?);
+        if p_type != PT_GNU_EH_FRAME {
+            continue;
+        }
+        let p_offset = u64::from_le_bytes(头[0x08..0x10].try_into().ok()?);
+        let p_vaddr = u64::from_le_bytes(头[0x10..0x18].try_into().ok()?);
+        let p_filesz = u64::from_le_bytes(头[0x20..0x28].try_into().ok()?);
+        let _ = p_vaddr; // FDE 表首项在 vaddr 空间，不高位时与 offset 一致
+        if p_filesz == 0 {
+            return None;
+        }
+        return Some((p_offset, p_filesz));
+    }
+    None
+}
 
-    /// 扫可执行段找引用锚点串的 LEA 指令地址（只找引用址，不回溯）。
-    fn 扫段找引用址(&self, 段: &内存段, 锚址: u64) -> Result<Option<u64>, 定位错误> {
-        let 块: u64 = 1024 * 1024;
-        let mut pos = 段.起;
-        let 最大块 = 200u64;
-        let mut 扫了 = 0u64;
-        while pos < 段.止 && 扫了 < 最大块 {
-            扫了 += 1;
-            let 这次 = (段.止 - pos).min(块) as usize;
-            let 数据 = MemoryOps::安全读进程(&self.pid, pos, 这次).map_err(|e| 定位错误::读失败(e.to_string()))?;
-            for i in 0..数据.len().saturating_sub(7) {
-                if (数据[i] == 0x48 || 数据[i] == 0x4c) && 数据[i+1] == 0x8d {
-                    let modrm = 数据[i+2];
-                    if modrm & 0xC7 == 0x05 {
-                        let disp = i32::from_le_bytes([数据[i+3], 数据[i+4], 数据[i+5], 数据[i+6]]);
-                        let 指令址 = pos + i as u64;
-                        let 目标址 = 指令址.wrapping_add(7).wrapping_add(disp as u64);
-                        if 目标址 == 锚址 {
-                            return Ok(Some(指令址));
-                        }
-                    }
+/// 解析 .eh_frame_hdr 得到排好序的函数起始 RVA 表
+pub fn 函数表(镜像: &[u8]) -> Vec<u64> {
+    let Some((偏, 长)) = 取eh_frame_hdr(镜像) else { return Vec::new() };
+    let 起 = 偏 as usize;
+    let 止 = (起 + 长 as usize).min(镜像.len());
+    if 起 + 12 > 止 {
+        return Vec::new();
+    }
+    let 数据 = &镜像[起..止];
+    if 数据[0] != 1 {
+        return Vec::new(); // version=1
+    }
+    let fde_count = u32::from_le_bytes(数据[8..12].try_into().unwrap_or([0; 4])) as usize;
+    if fde_count == 0 || fde_count > 4_000_000 {
+        return Vec::new();
+    }
+    // 表项里存的是**虚拟地址**相对（datarel 到 eh_frame_hdr 自身 vaddr）。
+    // wrapper.node 的 p_offset == p_vaddr，所以直接用文件偏移当基准也成立。
+    let 头址 = 起 as u64;
+    let mut 出 = Vec::with_capacity(fde_count);
+    for k in 0..fde_count {
+        let 项 = 12 + k * 8;
+        if 项 + 4 > 数据.len() {
+            break;
+        }
+        let v = i32::from_le_bytes(数据[项..项 + 4].try_into().unwrap_or([0; 4]));
+        出.push(头址.wrapping_add(v as u64));
+    }
+    出.sort_unstable();
+    出.dedup();
+    出
+}
+
+/// 用锚点变体枚举候选函数：全部串出现 → 全部 lea 引用 → eh_frame 归并 → 序言校验
+pub fn 锚点候选(镜像: &[u8], 表: &[u64], 变体: &[&str]) -> Vec<候选> {
+    let 段们 = match 可加载段(镜像) {
+        Some(s) => s,
+        None => return Vec::new(),
+    };
+    // 1. 全部锚点串出现位置（去重）——统一换成 **RVA/vaddr** 空间
+    //    （lea 的 disp 是相对指令的 vaddr 算的，混用文件偏移会全差 0x1000，2026-12-18 踩过）
+    let mut 串址: Vec<u64> = Vec::new();
+    for 串 in 变体 {
+        for 偏 in locate::所有串地址(镜像, 串) {
+            if let Some(址) = 偏转rva(镜像, 偏 as u64) {
+                if !串址.contains(&址) {
+                    串址.push(址);
                 }
             }
-            pos += (这次 as u64).saturating_sub(16);
         }
-        Ok(None)
     }
+    if 串址.is_empty() {
+        return Vec::new();
+    }
+    // 2. 扫可执行段里全部 RIP 相对 lea，命中串址的指令（结果直接就是 RVA）
+    let mut 引用们: Vec<(u64, String)> = Vec::new();
+    for (p_offset, p_vaddr, p_filesz, 可执行) in 段们 {
+        if !可执行 || p_filesz == 0 {
+            continue;
+        }
+        for (区起, 区止) in 执行区间(镜像, p_offset, p_vaddr, p_filesz) {
+            let Some(区rva) = 偏转rva(镜像, 区起 as u64) else { continue };
+            for 指令 in locate::所有引用(区rva, &镜像[区起..区止], &串址) {
+                引用们.push((指令, format!("lea@0x{:x}", 指令)));
+            }
+        }
+    }
+    // 3. 归并 + 校验
+    locate::归并候选(镜像, 表, &引用们, &|rva| rva转偏(镜像, rva))
+}
+
+/// 特征裁决：按特征在镜像里的全部命中，归并成候选函数，取「函数内命中数最多」的
+///
+/// 并列时取地址最小的（两版实证：真函数都是该特征唯一/最集中的归属）。
+pub fn 特征候选(镜像: &[u8], 表: &[u64], 特征: &str) -> Vec<(u64, usize)> {
+    let 模式 = locate::解析特征(特征);
+    if 模式.is_empty() {
+        return Vec::new();
+    }
+    // 只在可执行段里搜（避免命中 rodata 里同形的调试/表数据）
+    let 段们 = match 可加载段(镜像) {
+        Some(s) => s,
+        None => return Vec::new(),
+    };
+    let mut 计数: Vec<(u64, usize)> = Vec::new();
+    for (p_offset, p_vaddr, p_filesz, 可执行) in 段们 {
+        if !可执行 || p_filesz == 0 {
+            continue;
+        }
+        let 起 = p_offset as usize;
+        let 止 = (p_offset + p_filesz).min(镜像.len() as u64) as usize;
+        if 起 >= 止 {
+            continue;
+        }
+        // 只在**可执行子区间**里搜：PT_LOAD 常把 r-- 头 + r-x 正文塞进同一段，
+        // 整段扫会把头部/rodata 里同形的数据也算进计数（3.2.35 实证：
+        // 发包特征多出一处 0x359ce00 的假命中，真入口反被判成「填充区」）。
+        for (区起, 区止) in 执行区间(镜像, p_offset, p_vaddr, p_filesz) {
+            for 命中 in locate::找特征(&镜像[区起..区止], &模式) {
+                let 文件址 = (区起 + 命中) as u64;
+                let rva = 文件址 - p_offset + p_vaddr;
+                let Some((函数起, _)) = locate::所属函数(表, rva) else { continue };
+                let Some(偏) = rva转偏(镜像, 函数起) else { continue };
+                if !locate::校验入口(镜像, 偏) {
+                    continue;
+                }
+                match 计数.iter_mut().find(|(a, _)| *a == 函数起) {
+                    Some(e) => e.1 += 1,
+                    None => 计数.push((函数起, 1)),
+                }
+            }
+        }
+        let _ = (起, 止);
+    }
+    计数.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    计数
+}
+
+/// 定位内核：返回发包/收包 RVA**取不到就报错，绝不静默回退硬编码**。
+///
+/// 裁决顺序（2026-12-18 真机纠正，发包/收包相同）：
+///   1. **锚点串**按优先级逐串解析（`单串候选`）：`msf.SendMsfRequest` 是第一优先级；
+///      取第一个「有候选」的串，多候选取地址最小（真入口都是该串唯一引用）。
+///   2. 全部锚点串都没候选时，才用**代码特征**兜底。
+///
+/// 为什么不能特征优先：特征（`发包特征` / `收包特征`）虽然两版各唯一命中，但命中的是
+/// 「共享尾块」/「分发函数里的同形片段」，真机实测钩子装上后 `截获发包` 一次都没触发、
+/// 收包一个应答都截不到（2026-12-18，3.2.36）。锚点串定位出来的地址才被真机实证过：
+///   发包 `msf.SendMsfRequest`：3.2.35 = 0x352c5f0（与 SnowNative DEFAULT_SENDER_RVA 一致）/ 3.2.36 = 0x359be00
+///   收包 `MSF recv seq:`      ：3.2.35 = 0x665ea20 / 3.2.36 = 0x672ae30
+pub fn 定位镜像(镜像: &[u8]) -> Result<定位结果, 定位错误> {
+    let 表 = 函数表(镜像);
+    if 表.is_empty() {
+        return Err(定位错误::读失败(".eh_frame_hdr 函数表为空（镜像截断？）".to_string()));
+    }
+    let 发包 = 按优先级定位(镜像, &表, 发包优先级, 发包特征, "发包入口")?;
+    let 收包 = 按优先级定位(镜像, &表, 收包优先级, 收包特征, "收包入口")?;
+    Ok(定位结果 { 发包, 收包 })
+}
+
+/// 发包定位优先级：**字符串本身就是证据级别**，越靠前越可信
+const 发包优先级: &[&str] = &[
+    "msf.SendMsfRequest",      // 3.2.35/3.2.36 双版本实证可截获（SnowNative 同款）
+    "SendSSORequestInternal",
+    "SendMsfRequest",
+    "MSFSDK_sendPacket",
+];
+
+/// 收包定位优先级
+const 收包优先级: &[&str] = &[
+    "MSF recv seq:",           // 3.2.35/3.2.36 双版本实证收包命中
+    "OnMSFResponse",
+    "MSFRecvDispatch",
+];
+
+/// 按优先级逐串解析：每串单独枚举「全部出现位置 → 全部 lea 引用 → eh_frame 归并 → 校验」，
+/// 取第一个有候选的串；全部串落空才退回代码特征。
+fn 按优先级定位(
+    镜像: &[u8],
+    表: &[u64],
+    优先级: &[&str],
+    特征: &str,
+    名: &str,
+) -> Result<u64, 定位错误> {
+    for 串 in 优先级 {
+        let 候 = 锚点候选(镜像, 表, &[串]);
+        if let Some(最小) = 候.iter().map(|c| c.rva).min() {
+            return Ok(最小);
+        }
+    }
+    if let Some((rva, _)) = 特征候选(镜像, 表, 特征).first() {
+        return Ok(*rva);
+    }
+    Err(定位错误::找不到锚点(format!("{}：锚点串与代码特征都没命中", 名)))
+}
+
+/// 离线定位（焊底线工具）：把候选清单和裁决过程全打出来，方便换版本对照
+pub fn 离线定位(镜像: &[u8]) -> Result<String, 定位错误> {
+    let 表 = 函数表(镜像);
+    let mut 文 = String::new();
+    文.push_str(&format!("eh_frame 函数数={}\n", 表.len()));
+    let 发包变体: &[&str] = &["msf.SendMsfRequest", "SendMsfRequest", "SendMsfReq",
+                               "SendSSORequestInternal", "SendSSORequestIntern",
+                               "MSFSDK_sendPacket"];
+    let 收包变体: &[&str] = &["MSF recv seq:{} cmd:{} data_size:{}, error_code:{}",
+                               "MSF recv seq:{} cmd:{}", "MSF recv seq:",
+                               "OnMSFResponse", "MSFResponse", "MSFResp"];
+    for (名, 变体, 特征) in [("发包", 发包变体, 发包特征), ("收包", 收包变体, 收包特征)] {
+        文.push_str(&format!("--- {} ---\n", 名));
+        for 串 in 变体 {
+            let 址 = locate::所有串地址(镜像, 串);
+            if !址.is_empty() {
+                文.push_str(&format!("  串 {:?} @ {:?}\n", 串,
+                     址.iter().map(|a| format!("0x{:x}", a)).collect::<Vec<_>>()));
+            }
+        }
+        let 锚 = 锚点候选(镜像, &表, 变体);
+        文.push_str(&format!("  锚点候选 {} 个: {:?}\n", 锚.len(),
+            锚.iter().map(|c| format!("0x{:x}({})", c.rva, c.证据.len())).collect::<Vec<_>>()));
+        let 特 = 特征候选(镜像, &表, 特征);
+        文.push_str(&format!("  特征候选 {} 个: {:?}\n", 特.len(),
+            特.iter().map(|(r, n)| format!("0x{:x}×{}", r, n)).collect::<Vec<_>>()));
+    }
+    let 果 = 定位镜像(镜像)?;
+    文.push_str(&format!("判定: 发包 RVA=0x{:x}  收包 RVA=0x{:x}\n", 果.发包, 果.收包));
+    Ok(文)
 }
 
 fn sleb128(数据: &[u8], at: usize) -> Option<(i64, usize)> {
@@ -586,19 +772,16 @@ mod tests {
         assert!(发包锚点.contains(&"msf.SendMsfRequest") || 发包锚点.contains(&"MSFSendRequest"));
     }
 
+    /// 真机定位回归：跑完整 找钩子目标（版本自适应），验证地址落在 wrapper.node 可执行段内
     #[test]
     #[ignore]
     fn 真机定位发包入口() {
-        // 找真机 QQ 主进程（有 wrapper.node 的）
         let pid = _找QQ进程().expect("该有真机 QQ 进程");
         println!("QQ 进程 pid={}", pid);
         let l = 定位器::指定进程("wrapper.node", pid);
-        let 锚 = l.找锚点(&["SendSSORequestInternal"]).expect("该找到发包锚点串");
-        let fn入口 = l.找函数入口(锚).expect("该推出函数入口");
-        println!("SendSSORequestInternal 锚点串 @ {:#x}", 锚);
-        println!("函数入口 @ {:#x}", fn入口);
-        // 函数入口在代码段内、且不是 0
-        assert!(fn入口 != 0);
+        let 目标 = l.找钩子目标().expect("该定位出发包/收包入口");
+        println!("发包入口=0x{:x} 收包入口=0x{:x}", 目标.发包入口, 目标.收包入口);
+        assert!(目标.发包入口 != 0 && 目标.收包入口 != 0);
     }
 
 

@@ -16,6 +16,7 @@ pub mod hook;
 pub mod memory;
 pub mod pipe;
 pub mod anchor;
+pub mod locate;
 
 pub use hook::{HookError, InlineHook};
 pub use memory::{MemoryError, MemoryOps};
@@ -356,13 +357,20 @@ fn 跳过跳板填充(址: u64) -> u64 {
     p
 }
 
+/// init 期的两个标志（模块级，好让 stop/unload 复位它们）。
+/// `初始化中` = 有线程正在 init（防并发重复起服务线程）；`已初始化` = 已成功装钩+起服务。
+static 静态_初始化中: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static 静态_已初始化: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[no_mangle]
 pub extern "C" fn qqhook_rs_init() -> i32 {
+    let 初始化中 = &静态_初始化中;
+    let 已初始化 = &静态_已初始化;
     // 幂等：init 只允许成功一次（防止 挂钩线程 重试循环 / 起载荷 重复调用 → 重复起服务线程）。
     // 用 compare_exchange：第一个调用者拿到 init 权，其余直接返回 0（视为已就绪）。
     // 注意：失败路径（返回 1/2）要**释放 init 权**让挂钩线程重试，所以只在真正成功后才封死。
-    static 初始化中: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static 已初始化: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // 2026-12-18：这两个标志提到模块级（`静态_已初始化` / `静态_初始化中`），
+    // 好让 stop/unload 能复位它们 —— 否则「卸载后再启动」永远走不到重装钩子那步。
     if 已初始化.load(std::sync::atomic::Ordering::SeqCst) {
         return 0; // 已就绪，幂等返回
     }
@@ -403,15 +411,19 @@ pub extern "C" fn qqhook_rs_init() -> i32 {
     }
     let 目标 = anchor::定位器::new("wrapper.node").找钩子目标();
     let (发包入口, 收包入口, 来源) = match 目标 {
-        Ok(t) => (t.发包入口, t.收包入口, "ELF扫锚点+xref"),
-        Err(_) => {
-            // 回退硬编码候选（ELF定位失败时保底）。
-            // 2026-12-11 修正：硬编码档0 是 `e9` JMP 跳板 + NOP 填充，钩子装 JMP 上零触发。
-            // 真机实证：发包档0 `0x359be00` JMP(5字节) 后 `41 55`(push r13) 函数体在 +5；
-            // 收包档0 `0x35665b0` JMP(5) + NOP(3) 后 `48 89 fb`(mov rbx,rdi) 函数体在 +8。
-            // 直接硬编码已实证偏移（跳过跳板填充的运行时读在构造函数早期可能读不到）。
-            结果 += "ELF定位失败，回退硬编码候选（JMP跳板+5/+8 函数体）\n";
-            (基址.wrapping_add(0x359be00 + 5), 基址.wrapping_add(0x35665b0 + 8), "硬编码回退+跳板偏移")
+        Ok(t) => (t.发包入口, t.收包入口, "版本自适应(特征+锚点)"),
+        Err(e) => {
+            // **不再回退硬编码**（2026-12-18）：旧硬编码是「文件偏移」不是 RVA
+            // （wrapper.node 的 .text p_vaddr 比 p_offset 大 0x1000），
+            // 换版本后装上去看似成功、实际钩在别的函数中间，表现成「注入成功但收发全废」。
+            // 定位不到就明确失败，让控制台能看见，别静默装错地址。
+            let 消息 = format!("定位失败（不回退硬编码）: {}", e);
+            log(&消息);
+            结果 += &消息;
+            结果 += "\n";
+            let _ = std::fs::write(format!("{}/hook-result.txt", 目), &结果);
+            初始化中.store(false, std::sync::atomic::Ordering::SeqCst);
+            return 2;
         }
     };
     结果 += &format!("来源={} 发包=0x{:x} 收包=0x{:x}\n", 来源, 发包入口, 收包入口);
@@ -439,6 +451,18 @@ pub extern "C" fn qqhook_rs_init() -> i32 {
     初始化中.store(false, std::sync::atomic::Ordering::SeqCst);
     log("qqhook_rs_init 成功（返回 0）");
     0
+}
+
+/// 复位「已初始化」，让下一次 `qqhook_rs_init` 能真正重跑。
+///
+/// 为什么必须有（2026-12-18 修）：`已初始化` 一旦置 true 就再也不清，于是
+/// `stop → start`（热启动）会走到 `if 已初始化 { return 0 }` 直接返回成功，
+/// 钩子没重装、服务线程没重起、socket 也没重建 —— 表现就是「启动说成功，通道却不开」。
+/// 真实场景：控制台「卸载」后再点「注入/启动载荷」，载荷就像死了一样。
+pub fn 复位初始化标志() {
+    静态_已初始化.store(false, std::sync::atomic::Ordering::SeqCst);
+    静态_初始化中.store(false, std::sync::atomic::Ordering::SeqCst);
+    log("已复位初始化标志（下次 init 会重装钩子 + 重起服务线程）");
 }
 
 /// socket 服务线程：绑 control.sock → 接受连接 → 循环 on_packet（批次3 发包转发）
@@ -680,6 +704,8 @@ pub extern "C" fn qqhook_stop_dynamic() -> i32 {
     match hook::全局卸() {
         Ok(_) => {
             已起钩.store(false, std::sync::atomic::Ordering::SeqCst);
+            // 复位 init 标志：否则 start 会因「已初始化」直接返回 0，钩子压根没重装
+            复位初始化标志();
             0
         }
         Err(_) => 1,
@@ -699,6 +725,7 @@ pub extern "C" fn qqhook_unload_dynamic() -> i32 {
     let r = qqhook_stop_dynamic();
     hook::设发包函数(0);
     已起钩.store(false, std::sync::atomic::Ordering::SeqCst);
+    复位初始化标志();       // stop 里已复位一次，这里再确认一遍（stop 失败时也要能重来）
     让出全局锁();
     停服务();
     r
