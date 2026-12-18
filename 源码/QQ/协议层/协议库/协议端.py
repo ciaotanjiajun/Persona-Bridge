@@ -223,6 +223,15 @@ class 协议端:
             return
         群号 = 事件.get("group_id") or 0
         发送者 = 事件.get("user_id") or 0
+        # 入站消息自带 sender.uid：顺手落 uid 表。桥接端重启/运行目录重建后 uid 表
+        # 是空的，对方发来私聊后回私聊/@ 都要它 —— 以前只有群成员列表/好友列表才
+        # 填，私聊回话会 1404「先让 TA 发条消息」，可 TA 发了也没记。
+        uid = str((事件.get("sender") or {}).get("uid") or "").strip()
+        if 发送者 and uid:
+            try:
+                self.持久.存uid(发送者, uid)
+            except Exception:                                    # noqa: BLE001
+                pass
         时间 = 事件.get("time") or 0
         原文 = 事件.get("raw_message") or ""
         私聊 = 群号 == 0
