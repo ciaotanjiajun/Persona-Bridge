@@ -165,6 +165,53 @@ def 测_转写回执解出文本():
     是(ev.get("user_id") == 2141413260, "发送者丢了: %r" % (ev,))
 
 
+def 测_取语音文件():
+    """get_record_file：裸文件名 → 本机缓存路径；文件晚落盘要等，找不到回 1404。"""
+    import time
+    import 语音
+    原 = 语音._本地音频路径
+    with tempfile.TemporaryDirectory() as tmp:
+        路 = os.path.join(tmp, 语音名)
+        with open(路, "wb") as f:
+            f.write(b"#!SILK_V3")
+        真 = os.path.realpath(路)
+        try:
+            # 1) 文件就在：立刻 ok，path/url 都是真路径
+            语音._本地音频路径 = lambda 名: 路 if 名 == 语音名 else ""
+            回 = 语音.取语音文件(None, {"file": 语音名})
+            是(回.get("status") == "ok", "文件在本机该成功: %r" % (回,))
+            数据 = 回.get("data") or {}
+            是(数据.get("path") == 真, "path 该是真实路径: %r" % (数据,))
+            是(数据.get("url") == "file://" + 真, "url 该是 file:// 绝对路径: %r" % (数据,))
+
+            # 2) 晚 0.4 秒才出现（QQ 客户端写文件比事件晚约 1 秒）→ 短轮询该等到
+            次 = {"n": 0}
+
+            def 晚到(名):
+                次["n"] += 1
+                return 路 if 次["n"] >= 3 else ""
+
+            语音._本地音频路径 = 晚到
+            回2 = 语音.取语音文件(None, {"file": 语音名, "wait": 1.5})
+            是(回2.get("status") == "ok", "晚落盘也该等到: %r" % (回2,))
+            是(次["n"] == 3, "该轮询到文件出现为止: %r" % (次,))
+
+            # 3) 一直不出现 + wait=0 → 1404，不磨蹭
+            语音._本地音频路径 = lambda 名: ""
+            t0 = time.time()
+            回3 = 语音.取语音文件(None, {"file": 语音名, "wait": 0})
+            是(回3.get("retcode") == 1404, "找不到该回 1404: %r" % (回3,))
+            是(time.time() - t0 < 0.5, "wait=0 不该等")
+            是("找不到" in str(回3.get("message")), "错误该说清楚: %r" % (回3,))
+
+            # 4) 缺 file → 1400；动作表要登记
+            是(语音.取语音文件(None, {}).get("retcode") == 1400, "缺 file 该回 1400")
+            是(语音.动作表.get("get_record_file") is 语音.取语音文件,
+              "动作表要登记 get_record_file")
+        finally:
+            语音._本地音频路径 = 原
+
+
 def 测_转写信箱收发():
     import threading
     import time
@@ -190,6 +237,7 @@ if __name__ == "__main__":
     测_真图片还是图片()
     测_片段转文本带url()
     测_本机缓存找地址()
+    测_取语音文件()
     测_转写回执解出文本()
     测_转写信箱收发()
     print("PASS —— 测试语音段 全绿，共 %d 断言" % 断言数[0])

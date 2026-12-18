@@ -8,6 +8,7 @@
 
 import os
 import sys
+import time
 
 import 造
 
@@ -141,10 +142,39 @@ def _语音转文字(原, params):
     return _好({"text": text, "errCode": 0, "mid": mid, "是群": 是群})
 
 
+def 取语音文件(原, params):
+    """get_record_file —— 裸文件名（<md5>.amr）→ QQ 本机缓存里的 file:// 路径。
+
+    收消息那一刻 `_本机缓存地址` 经常查不到：QQ 客户端把语音落盘比消息事件晚约 1 秒
+    （实测 01:51:14 事件、01:51:15.07 才写出 a0303c….amr；20:32 那次也晚 0.9 秒），
+    于是 CQ 里只剩裸文件名、机器端取不到语音还听不到时长。
+    机器端 save_incoming_records 遇裸文件名回头调这个动作，这里短轮询等它落盘。
+    """
+    名 = str(params.get("file") or params.get("md5") or "").strip()
+    if not 名:
+        return _错(1400, "缺 file")
+    等 = params.get("wait", 3.0)
+    try:
+        等 = max(0.0, min(5.0, float(等)))
+    except (TypeError, ValueError):
+        等 = 3.0
+    截止 = time.time() + 等
+    while True:
+        路 = _本地音频路径(名)
+        if 路 and os.path.isfile(路):
+            真 = os.path.realpath(路)
+            return _好({"file": os.path.basename(真), "path": 真, "url": "file://" + 真})
+        if time.time() >= 截止:
+            break
+        time.sleep(0.25)
+    return _错(1404, "本机缓存里找不到 %s" % 名)
+
+
 # ================================================================ 注册
 动作表 = {
     "decode_voice": 语音转码,
     "fetch_ptt_text": _语音转文字,
+    "get_record_file": 取语音文件,
 }
 
 
