@@ -631,9 +631,12 @@ def 上传私聊文件(原, params):
 
 
 def 闪传发文件(原, params):
-    """send_group_flash —— 闪传发文件（highway）。"""
-    # TODO 翻译缺口：闪传文件 highway 上传编排
-    return _错(1500, "未实现：闪传发文件")
+    """send_group_flash —— 闪传发文件（0x93cf~0x9427 + 0x12a9 + sliceupload）。
+
+    A1 从 Rust actions/flash_send.rs 移植，实现在 动作库/闪传发送.py。
+    """
+    from 闪传发送 import 发闪传文件
+    return 发闪传文件(原, params)
 
 
 def 裸发包(原, params):
