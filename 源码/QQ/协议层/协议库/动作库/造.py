@@ -659,10 +659,16 @@ def 编码段(段):
         # 引用块显示成「自己 · 1970/01/01 08:00 · 自己的上一句」（用户 17:47 截图报「引用出问题了」）。
         seq = str(数据.get("seq") or "")
         idv = str(数据.get("id") or "")
+        # 序号 0 / 非数字 = 拿不到真群序号（2026-12-19 07:38 实锤：消息索引表的「序号」列恒 0，
+        # 待回复项把 0 当 seq 发出去 → 服务端 result=120「发送失败」，整条消息被拒）。
+        # 宁可不挂引用、老老实实发文字，也不能发一条必被拒的消息。
+        # 注意：不许再退回拿 id 当 seq —— msgId 不是群序号，带上一样被拒。
         if not seq.isdigit():
-            seq = idv                     # 老调用点只给 id：退回旧行为（至少不报错）
+            seq = ""
+        if not (seq.isdigit() and int(seq) > 0):
+            return b""
         uid = str(数据.get("uid") or "")
-        内 = 变长(1, int(seq) if seq.isdigit() else 0) + 变长(3, int(time.time()))
+        内 = 变长(1, int(seq)) + 变长(3, int(time.time()))
         if idv.isdigit() or uid:
             保 = 变长(2, 2)
             if idv.isdigit():

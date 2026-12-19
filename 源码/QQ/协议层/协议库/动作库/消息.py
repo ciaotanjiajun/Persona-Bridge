@@ -135,7 +135,11 @@ def 发消息(原, params):
                     if _段 is not None:
                         元素们.append(造.编码段(_段))
                 else:
-                    元素们.append(造.编码段(段))
+                    # 编码段可能回空（引用段拿不到真群序号时整段不写，见 造.编码段 reply 分支）：
+                    # 空段不进 Elem 列表，文字照发，不要因为有坏引用就把整条消息丢掉
+                    _元 = 造.编码段(段)
+                    if _元:
+                        元素们.append(_元)
             except ValueError as e:
                 return _错(1400, str(e))
     elif isinstance(文本, str) and 文本:
