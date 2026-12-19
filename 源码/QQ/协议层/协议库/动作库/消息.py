@@ -184,7 +184,13 @@ def 发消息(原, params):
     # （原实现拿 解OidbBase 的 #3 timestamp 当业务码，timestamp≠0 就误判"被拒"，其实成功了）
     回执 = 造.解发送回包(bytes.fromhex(回.get("正文_hex", "") or ""))
     if 回执.get("result", 0) != 0:
-        return _错(1500, "发送失败 result=%s %s" % (回执.get("result"), 回执.get("errMsg") or ""))
+        # 把服务端业务码（SendMessageResponse #1）挂进 data：调用方要按码做补救
+        # （比如 result=120 去掉引用重发一次）时得认得出是哪个码，
+        # 光看 message 字符串里的「result=120」等于靠文本猜。
+        return {"status": "failed", "retcode": 1500,
+                "message": "发送失败 result=%s %s" % (回执.get("result"),
+                                                 回执.get("errMsg") or ""),
+                "data": {"result": 回执.get("result")}}
     发参 = 造.取发送参数(bytes.fromhex(body_hex))
     # message_id 用 QQ 分配的真序号（群/私聊），时间用回包时间
     序号 = 回执.get("群序号") or 回执.get("私聊序号") or 0
