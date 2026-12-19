@@ -231,7 +231,7 @@ journalctl --user -u persona-bridge-qq -n 100 --no-pager
 
 # 永久测试（离线，不需要 QQ 在线；全绿打 PASS）
 cd 源码/QQ/协议层/协议库
-for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 9 组：空间评论 / 闪传送 / 私聊文件 / 私聊文件解码 / 图片上传 / 消息索引序号 / 引用段 / 语音段 / at段
+for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 10 组：空间评论 / 闪传送 / 私聊文件 / 私聊文件解码 / 图片上传 / 消息索引序号 / 引用段 / 语音段 / at段 / gotrpc 回包
 ```
 
 ---

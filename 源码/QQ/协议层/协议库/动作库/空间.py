@@ -819,11 +819,26 @@ def _gotrpc(原, service, method, 命令, 子, 参):
     头 = _请求头(凭据)
     头["x-oidb"] = _json.dumps({"uint32_command": 命令, "uint32_service_type": 子})
     址 = "https://h5.qzone.qq.com/http2rpc/gotrpc/v1/%s/%s?g_tk=%s" % (service, method, bkn)
-    r = 原.调("取网页", {"址": 址, "体": _json.dumps(参), "头": 头, "超时": 15})
+    r = 原.调("取网页", {"址": 址, "体": _json.dumps(参), "头": 头, "超时": 15,
+                         "原文": True})
     if r.get("码") != 200:
         raise RuntimeError("gotrpc %s HTTP %s" % (method, r.get("码")))
-    回 = r.get("数据") or {}
-    return 回.get("data") or {}
+    # gotrpc 回包是带 `_Callback(...)` 套壳的 JSON（emotion_cgi 那种纯 JSON 是另一条路）：
+    # 以前这里取 `r["数据"]["data"]`，套壳解不开、内容落进 `数据["_原文"]`，
+    # 结果恒返回 {}（2026-12-19 任务138 实测 get_qzone_public_feeds 永远 0 条，查不出 feed）。
+    # 与同文件其它 qzone 接口统一：拿原文 → _解析qzone 三步（纯 JSON / JSONP / 回调套壳）。
+    回 = _解析qzone({}, r.get("原文") or "")
+    if not 回:
+        raise RuntimeError("gotrpc %s 回包不是 JSON：%s"
+                           % (method, (r.get("原文") or "")[:120]))
+    # 业务码：code/subcode 非 0 就是被拒（照同文件详情接口的判法）
+    错码 = 回.get("code") if 回.get("code") not in (None, 0) else 回.get("subcode")
+    if 错码:
+        raise RuntimeError("gotrpc %s 被拒：code=%s %s"
+                           % (method, 错码, 回.get("message") or 回.get("msg") or ""))
+    # 一层 data 套子有的接口有、有的没有：两种都认
+    内 = 回.get("data")
+    return 内 if isinstance(内, dict) else 回
 
 
 def 取群相册(原, params):
