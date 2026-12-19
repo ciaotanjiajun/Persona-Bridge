@@ -6,9 +6,14 @@
 只认 p_skey + g_tk（bkn = djb2(p_skey)）。经 取网页 原语传输。
 """
 
+import base64 as _base64
 import json as _json
+import os as _os
 import re as _re
+import struct as _struct
 import urllib.parse
+import urllib.request as _urlreq
+import uuid as _uuid
 
 
 
@@ -24,6 +29,7 @@ _WEB_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
 发布口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_publish_v6"
+上传口 = "https://up.qzone.qq.com/cgi-bin/upload/cgi_upload_image"
 删除口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_delete_v6"
 点赞口 = "https://h5.qzone.qq.com/proxy/domain/w.qzone.qq.com/cgi-bin/likes"
 评论口 = "https://h5.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_re_feeds"
@@ -134,8 +140,186 @@ def _点名转义(名):
     return str(名).replace("%", "%25").replace(",", "C").replace("}", "%7D")
 
 
+def _量图(数据):
+    """直读图片头拿 (宽, 高)，认 PNG / GIF / JPEG / WebP。认不出回 (0, 0)。
+
+    richval 里的宽高决定说说里那张图的显示比例，拿不到就别瞎填 0 —— 调用方会退化成原图比例。
+    """
+    b = 数据 or b""
+    if len(b) > 24 and b[:8] == b"\x89PNG\r\n\x1a\n":
+        return _struct.unpack(">I", b[16:20])[0], _struct.unpack(">I", b[20:24])[0]
+    if len(b) > 10 and b[:6] in (b"GIF87a", b"GIF89a"):
+        return _struct.unpack("<H", b[6:8])[0], _struct.unpack("<H", b[8:10])[0]
+    if len(b) >= 30 and b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        种 = b[12:16]
+        if 种 == b"VP8X":
+            return (int.from_bytes(b[24:27], "little") + 1,
+                    int.from_bytes(b[27:30], "little") + 1)
+        if 种 == b"VP8 ":
+            return (int.from_bytes(b[26:28], "little") & 0x3FFF,
+                    int.from_bytes(b[28:30], "little") & 0x3FFF)
+    if len(b) > 4 and b[:2] == b"\xff\xd8":
+        i, n = 2, len(b)
+        while i + 9 < n:
+            if b[i] != 0xFF:
+                i += 1
+                continue
+            标 = b[i + 1]
+            if 标 in (0xD8, 0xD9) or 0xD0 <= 标 <= 0xD7:
+                i += 2
+                continue
+            段长 = _struct.unpack(">H", b[i + 2:i + 4])[0]
+            if 标 in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                      0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                高, 宽 = _struct.unpack(">HH", b[i + 5:i + 9])
+                return 宽, 高
+            if 段长 <= 0:
+                break
+            i += 2 + 段长
+    return 0, 0
+
+
+def _读图源(源):
+    """把各种图片来源读成 (字节, 文件名, MIME, 宽, 高)：本地路径 / file:// / http(s) / base64:// / data:。
+
+    只用标准库：这是载荷常变层，不能假设宿主 python 装了 Pillow。
+    """
+    源 = str(源 or "").strip()
+    if not 源:
+        raise RuntimeError("图源是空的")
+    数据, 名 = b"", "image"
+    if 源.startswith("base64://"):
+        数据, 名 = _base64.b64decode(源[9:]), "image.b64"
+    elif 源.startswith("data:"):
+        头, _, 体 = 源.partition(",")
+        数据, 名 = _base64.b64decode(体 or ""), "image.b64"
+    elif 源.startswith("http://") or 源.startswith("https://"):
+        with _urlreq.urlopen(源, timeout=20) as r:
+            数据 = r.read()
+        名 = _os.path.basename(urllib.parse.urlparse(源).path) or "image"
+    else:
+        路 = 源[7:] if 源.startswith("file://") else 源
+        with open(路, "rb") as f:
+            数据 = f.read()
+        名 = _os.path.basename(路)
+    if not 数据:
+        raise RuntimeError("图里没有字节：%s" % 源[:80])
+    if len(数据) > 20 * 1024 * 1024:
+        raise RuntimeError("图太大（%.1f MB），空间上传口不收" % (len(数据) / 1048576.0))
+    宽, 高 = _量图(数据)
+    if 数据[:8] == b"\x89PNG\r\n\x1a\n":
+        mime = "image/png"
+    elif 数据[:2] == b"\xff\xd8":
+        mime = "image/jpeg"
+    elif 数据[:6] in (b"GIF87a", b"GIF89a"):
+        mime = "image/gif"
+    elif 数据[8:12] == b"WEBP":
+        mime = "image/webp"
+    else:
+        mime = "image/jpeg"
+    # multipart 头里只放 ASCII 文件名（中文名服务端不一定接），扩展名按真实类型补
+    壳 = _os.path.splitext(名)[1].lower() or ""
+    干净 = _re.sub(r"[^A-Za-z0-9._-]", "_", _os.path.splitext(名)[0]) or "image"
+    if 壳 not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
+        壳 = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+              "image/webp": ".webp"}.get(mime, ".jpg")
+    return 数据, 干净 + 壳, mime, 宽, 高
+
+
+def _多段(字段, 文件们):
+    """组 multipart/form-data：字段 [(名, 值)]，文件们 [(名, 文件名, MIME, 字节)]。"""
+    边 = "----QzoneUpload%s" % _uuid.uuid4().hex
+    块 = []
+    for 名, 值 in 字段:
+        块.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
+                   % (边, 名, 值)).encode("utf-8"))
+    for 名, 文件名, mime, 数据 in 文件们:
+        块.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n"
+                   "Content-Type: %s\r\n\r\n" % (边, 名, 文件名, mime)).encode("utf-8"))
+        块.append(数据)
+        块.append(b"\r\n")
+    块.append(("--%s--\r\n" % 边).encode("utf-8"))
+    return 边, b"".join(块)
+
+
+def 上传空间图片(原, params):
+    """upload_qzone_image —— 把一张图传到空间（说说配图用），拿 album/lloc/sloc/宽高。
+
+    真机口径（2026-12-19 任务141）：走 up.qzone.qq.com 的 cgi_upload_image，
+    **必须 multipart**（纯 form 不认图），字段名照网页版：filename/uploadtype/albumtype/
+    skey/uin/p_uin/p_skey/Referer/picfile/output_type=jsonhtml/callback=shine0_Callback。
+    回包是 `shine0_Callback({...})` 套壳 —— 所以取 原文 再走 _解析qzone，别直接 json.loads。
+    """
+    源 = params.get("file") or params.get("path") or params.get("image") or params.get("图片") or ""
+    try:
+        数据, 文件名, mime, 宽, 高 = _读图源(源)
+    except Exception as e:                                        # noqa: BLE001
+        return _错(1400, "读图失败：%s" % e)
+    try:
+        凭据 = _凭据(原)
+    except RuntimeError as e:
+        return _错(1404, str(e))
+    uin, bkn = 凭据["uin"], 凭据["bkn"]
+    址 = "https://user.qzone.qq.com/%s" % uin
+    字段 = [("uploadtype", "1"), ("albumtype", "1"),
+            ("skey", 凭据["p_skey"]), ("uin", uin), ("p_uin", uin),
+            ("p_skey", 凭据["p_skey"]), ("Referer", 址),
+            ("output_type", "jsonhtml"), ("charset", "utf-8"),
+            ("callback", "shine0_Callback")]
+    # 真机铁证（任务141）：`filename` 必须是**文件段**，不能是普通文本字段 ——
+    # 只发 filename 文本 + picfile 文件时，服务端一律回 `ret=-432 空间相册仅支持JPG、
+    # GIF、PNG、BMP等格式的图片`（图放进去了也不认）；把同一张图也在 `filename` 段里
+    # 再发一份，立刻成功。这是 php-qzone 里两个 CURLFile 的等价写法，别"优化"掉。
+    件们 = [("filename", 文件名, mime, 数据), ("picfile", 文件名, mime, 数据)]
+    边, 体 = _多段(字段, 件们)
+    头 = _请求头(凭据, uin, 址)
+    头["Content-Type"] = "multipart/form-data; boundary=%s" % 边
+    r = 原.调("取网页", {"址": _带令牌(上传口, bkn), "体": 体, "头": 头,
+                         "超时": 60, "原文": True})
+    if r.get("码") != 200:
+        原样 = (r.get("数据") or {}).get("_原文") or ""
+        return _错(1500, "上传被拒：HTTP %s %s" % (r.get("码"), str(原样)[:120]))
+    回 = _解析qzone({}, r.get("原文") or "")
+    if not 回:
+        return _错(1500, "上传回包不是 JSON：%s" % (r.get("原文") or "")[:160])
+    内 = 回.get("data")
+    if not isinstance(内, dict):
+        内 = {}
+    码们 = [回.get("ret"), 回.get("code"), 回.get("retcode"), 内.get("ret"), 内.get("code")]
+    ret = 0
+    for 值 in 码们:
+        if 值 is None:
+            continue
+        try:
+            ret = int(值)
+        except (TypeError, ValueError):
+            ret = -1
+        break
+    if ret != 0:
+        return _错(1500, "上传被拒：ret=%s %s"
+                   % (ret, 回.get("msg") or 回.get("message")
+                      or 内.get("msg") or 内.get("message") or ""))
+    album = str(内.get("albumid") or 内.get("album") or 回.get("albumid") or "")
+    lloc = str(内.get("lloc") or 回.get("lloc") or "")
+    sloc = str(内.get("sloc") or 内.get("lloc") or 回.get("sloc") or lloc)
+    if not album or not lloc:
+        return _错(1500, "上传回包缺 albumid/lloc：%s" % str(回)[:200])
+    try:
+        # 回包自带宽高优先（服务端可能转码），没有再退回本地量的
+        宽 = int(内.get("width") or 宽 or 0)
+        高 = int(内.get("height") or 高 or 0)
+    except (TypeError, ValueError):
+        宽, 高 = 0, 0
+    址图 = str(内.get("url") or "")
+    m = _re.search(r"[?&]bo=([^&#]+)", 址图)
+    return _好({"album": album, "lloc": lloc, "sloc": sloc,
+                "width": 宽, "height": 高, "url": 址图,
+                "bo": urllib.parse.unquote(m.group(1)) if m else "",
+                "name": 文件名, "bytes": len(数据)})
+
+
 def 发说说(原, params):
-    """send_qzone_msg —— 发布口 emotion_cgi_publish_v6。"""
+    """send_qzone_msg —— 发布口 emotion_cgi_publish_v6（支持 images 配图）。"""
     内容 = (params.get("content") or params.get("text") or "").strip()
     if not 内容:
         return _错(1400, "说说内容不能为空")
@@ -158,6 +342,28 @@ def 发说说(原, params):
     }
     if target:
         体["special_uin"] = ",".join(str(x) for x in target)
+    图源们 = params.get("images") or params.get("image") or []
+    if isinstance(图源们, str):
+        图源们 = [x for x in 图源们.split("|") if x.strip()] if "|" in 图源们 else [图源们]
+    图源们 = [x for x in 图源们 if str(x or "").strip()]
+    图们 = []
+    for 号, 源 in enumerate(图源们):
+        r = 上传空间图片(原, {"file": 源})
+        if r.get("status") != "ok":
+            return _错(1500, "配图第 %d 张没传上去：%s"
+                       % (号 + 1, r.get("message") or "上传没回话"),
+                       {"images": len(图源们), "images_in_post": 0})
+        图们.append(r.get("data") or {})
+    if 图们:
+        值们 = []
+        for g in 图们:
+            值们.append(",%s,%s,%s,22,%s,%s,,0,0" % (
+                g.get("album"), g.get("lloc"), g.get("sloc"),
+                int(g.get("height") or 0), int(g.get("width") or 0)))
+        体["richtype"] = "1"
+        体["richval"] = "\t".join(值们)
+        体["pic_template"] = ""
+        体["subrichtype"] = "1"
     r = 原.调("取网页", {"址": _带令牌(发布口, bkn), "体": _表单(体),
                          "头": _请求头(凭据, uin, "https://user.qzone.qq.com/%s" % uin), "超时": 20})
     if r.get("码") != 200:
@@ -168,7 +374,17 @@ def 发说说(原, params):
     tid = 回.get("t1_tid") or ""
     if not tid:
         return _错(1500, "发布失败：响应里没有 t1_tid，多半是被内容审核挡了")
-    return _好({"tid": tid, "content": 内容})
+    图数 = -1
+    if 图们:
+        # 回 t1_tid 只证明文字发出去了，图带没带上要回读详情才算数（任务140 的教训：
+        # 以前这里直接返回 ok，机器端就按本地画了几张写「配图 N 张」，日志全是假的）
+        try:
+            图数 = len(_详情图们(_原始详情(原, 凭据, tid) or {}))
+        except RuntimeError:
+            图数 = -1
+    return _好({"tid": tid, "content": 内容,
+                "images": len(图们), "images_in_post": 图数,
+                "image_urls": [g.get("url") or "" for g in 图们]})
 
 
 def 删说说(原, params):
@@ -417,7 +633,38 @@ def 看说说详情(原, params):
         except (TypeError, ValueError):
             return _错(1500, "详情回包 ugc_right 不是数字：%r" % (权,))
     return _好({"tid": tid, "content": 回.get("content") or "",
-                "comment_num": 评论数, "ugc_right": 权, "comments": 评论们})
+                "comment_num": 评论数, "ugc_right": 权, "comments": 评论们,
+                "richtype": 回.get("richtype"), "images": _详情图们(回)})
+
+
+def _详情图们(详情):
+    """把详情回包里的 pic 数组摊平成 [{album, lloc, sloc, width, height, url, bo}]。
+
+    真机形状（msgdetail_v6）：pic[i].pic_id = "<picid>,<albumid>,<lloc>,<sloc>,<type>,..."，
+    宽高在 pic[i].width/height（老回包可能在 b_width/b_height）。
+    """
+    出 = []
+    for p in (详情.get("pic") or []):
+        if not isinstance(p, dict):
+            continue
+        片 = str(p.get("pic_id") or "").split(",")
+        址 = ""
+        for 键 in ("url1", "url2", "url3", "smallurl"):
+            if p.get(键):
+                址 = str(p[键])
+                break
+        m = _re.search(r"[?&]bo=([^&#]+)", 址)
+        try:
+            宽 = int(p.get("width") or p.get("b_width") or 0)
+            高 = int(p.get("height") or p.get("b_height") or 0)
+        except (TypeError, ValueError):
+            宽, 高 = 0, 0
+        出.append({"album": 片[1] if len(片) > 1 else "",
+                   "lloc": 片[2] if len(片) > 2 else "",
+                   "sloc": 片[3] if len(片) > 3 else (片[2] if len(片) > 2 else ""),
+                   "width": 宽, "height": 高, "url": 址,
+                   "bo": urllib.parse.unquote(m.group(1)) if m else ""})
+    return 出
 
 
 def _重建更新体(详情, 权, 允许) -> dict:
@@ -894,6 +1141,7 @@ def 空友评论(原, params):
 # ================================================================ 注册（OneBot 标准名 + 别名）
 动作表 = {
     "send_qzone_msg": 发说说,
+    "upload_qzone_image": 上传空间图片,
     "delete_qzone_msg": 删说说,
     "like_qzone": 赞说说,
     "unlike_qzone": 赞说说,
