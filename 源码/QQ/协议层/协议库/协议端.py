@@ -239,7 +239,25 @@ class 协议端:
         段 = 事件.get("_段")
         内容 = json.dumps({"cq": 原文, "段": 段}, ensure_ascii=False) if 段 else 原文
         self.持久.存消息(mid, 群号, 发送者, 时间, 内容, 私聊, 消息类型)
-        self.持久.存索引(mid, 群号, 0, 发送者, 时间, 私聊)
+        # 序号落**事件里真的群/私聊序号**（事件.message_seq，来自 MsgPush 元信息 #5）。
+        # 以前这里写死 0：查索引拿不到序号 → get_msg / 群精华 / 待回复项引用原句
+        # 全部退化（1404「索引里这条消息没有序号」），任务134 的 result=120 就是
+        # 待回复项把 0 当 seq 用出来的。事件没带 seq（老事件、系统通知）才留 0。
+        try:
+            序号 = int(事件.get("message_seq") or 0)
+        except (TypeError, ValueError):
+            序号 = 0
+        if not 序号:
+            # 这次没带序号（回显事件 / 系统通知）别把之前落下的真序号抹成 0：
+            # 同一条消息会来好几遍（收消息、自己发的回显、重启补推），
+            # 只要有一遍缺 seq，写死 0 就等于把真值扔掉。
+            try:
+                旧 = self.持久.查索引(mid)
+                if 旧 and int(旧.get("序号") or 0) > 0:
+                    序号 = int(旧["序号"])
+            except Exception:                                  # noqa: BLE001
+                pass
+        self.持久.存索引(mid, 群号, 序号, 发送者, 时间, 私聊)
         if 群号:
             self.持久.存群名(群号, 事件.get("group_name") or "")
 
