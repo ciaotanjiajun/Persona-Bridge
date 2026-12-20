@@ -111,6 +111,19 @@ def 发消息(原, params):
     """
     动作名 = params.get("_action") or "send_msg"
     文本 = params.get("message", params.get("raw_message"))
+    有语音 = isinstance(文本, list) and any(
+        isinstance(段, dict) and 段.get("type") == "record" for 段 in 文本)
+    if 有语音:
+        # QQ 语音作为独立消息发；先验证目标，避免非法请求先上传后报错。
+        if len(文本) != 1:
+            return _错(1400, "record 必须单独发送，不能混合文字、图片或多条语音")
+        语音是群 = (动作名 == "send_group_msg" or (动作名 == "send_msg" and (
+            params.get("message_type") == "group" or (
+                params.get("group_id") is not None and params.get("user_id") is None))))
+        目标键 = "group_id" if 语音是群 else "user_id"
+        目标 = str(params.get(目标键) or "")
+        if not 目标.isascii() or not 目标.isdigit() or int(目标) <= 0:
+            return _错(1400, "语音消息缺有效的 " + 目标键)
 
     # 1. 段 → Elem（编解码在 Python 造.编码段，字段号随手改）
     元素们 = []
@@ -126,9 +139,14 @@ def 发消息(原, params):
         _对方uid = ""
         if not _是群 and _用户号 is not None:
             _对方uid = 原.调("取uid", {"uin": _用户号}) or ""
+        if 有语音 and not _是群 and not _对方uid:
+            return _错(1404, "私聊发消息要先知道对方 uid（先让 TA 发条消息）")
         for 段 in 文本:
             try:
-                if (段.get("type") or "") == "image":
+                if (段.get("type") or "") == "record":
+                    from 语音发送 import 语音元素
+                    元素们.append(语音元素(原, 段, _群号 if _是群 else 0, _对方uid))
+                elif (段.get("type") or "") == "image":
                     元素们.append(_图片元素(原, 段, _群号 if _是群 else 0, _对方uid))
                 elif (段.get("type") or "") == "at":
                     _段 = _补at(原, 段)
@@ -142,6 +160,14 @@ def 发消息(原, params):
                         元素们.append(_元)
             except ValueError as e:
                 return _错(1400, str(e))
+            except OSError as e:
+                if 有语音:
+                    return _错(1404, "读取语音失败：%s" % e)
+                raise
+            except RuntimeError as e:
+                if 有语音:
+                    return _错(1500, str(e))
+                raise
     elif isinstance(文本, str) and 文本:
         元素们.append(造.编码段({"type": "text", "data": {"text": 文本}}))
     if not 元素们:

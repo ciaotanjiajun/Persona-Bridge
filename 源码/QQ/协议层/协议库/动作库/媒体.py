@@ -154,7 +154,8 @@ def can_send_image(原, params):
 
 
 def can_send_record(原, params):
-    return _好({"yes": True})
+    from 语音发送 import 可编码语音
+    return _好({"yes": 可编码语音()})
 
 
 # QQ NT 图片缓存根目录（nt_data/Pic/<YYYY-MM>/{Ori,Thumb}/<md5>*）
