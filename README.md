@@ -1,4 +1,4 @@
-# 连接 | PersonaBridge
+# 连接 | Persona-Bridge
 
 > 给 AI 机器人接平台的**接入层**「桥 | 协议端」：把一个号接上，统一翻成 **OneBot** 递给对端。
 > 平台和协议版本都只是这一侧的适配问题 | 接新平台不动对端，换协议版本也不动对端。
@@ -27,7 +27,7 @@
 
 ## 目录
 
-- [连接 | PersonaBridge](#连接--personabridge)
+- [连接 | Persona-Bridge](#连接--persona-bridge)
   - [这是什么](#这是什么)
   - [特性概览](#特性概览)
   - [支持的平台](#支持的平台)
@@ -196,7 +196,7 @@ python3 源码/QQ/宿主层/工具库/注入.py --注入 <pid|uin>   # 挂载荷
 > Debian 系默认 `ptrace_scope=1`，注入会 `Operation not permitted`。持久化关掉：
 > `echo 'kernel.yama.ptrace_scope = 0' | sudo tee /etc/sysctl.d/99-qqhook.conf && sudo sysctl -p`
 
-单元：`PersonaBridge-qq`「现役 QQ」、`PersonaBridge-bili@<uid>`、`PersonaBridge-dy@<uid>`、`PersonaBridge-panel`「控制台」。
+单元：`persona-bridge-qq`「现役 QQ」、`persona-bridge-bili@<uid>`、`persona-bridge-dy@<uid>`、`persona-bridge-panel`「控制台」。
 
 ---
 
@@ -225,9 +225,9 @@ python3 源码/控制台/服务.py
 cd 源码/控制台/客户端 && flutter build web --release
 
 # systemd
-systemctl --user restart PersonaBridge-qq
-systemctl --user restart 'PersonaBridge-bili@<uid>'
-journalctl --user -u PersonaBridge-qq -n 100 --no-pager
+systemctl --user restart persona-bridge-qq
+systemctl --user restart 'persona-bridge-bili@<uid>'
+journalctl --user -u persona-bridge-qq -n 100 --no-pager
 
 # 永久测试（离线，不需要 QQ 在线；全绿打 PASS）
 cd 源码/QQ/协议层/协议库
