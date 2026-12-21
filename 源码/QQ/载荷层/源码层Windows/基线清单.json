@@ -6,14 +6,41 @@
   "windows成品": "D:\\Bot\\协议\\源码\\QQ\\载荷层\\源码层Windows\\成品库Windows\\qqhook.dll",
   "windows成品sha256": "d8d74a1670ffd36e9e966a906d844844efcf51dc47a4f16d0dbfad7bf53b2836",
   "files": {
-    "Cargo.toml": { "size": 497, "sha256": "7a5328a6c8420f7d452e1f18e8d033bb37dc9a9a8a9f32f2cd5fc2fc521528d5" },
-    "Cargo.lock": { "size": 1779, "sha256": "adb601bf4e7865e6790324a9b22c195bcf818bdc477db3dd1ba5dc920e71f267" },
-    "src/anchor.rs": { "size": 36162, "sha256": "990ab26babcf8b073c6d3d7d396d7ef07fe4de435919052335cd8c2207f7350d" },
-    "src/hook.rs": { "size": 35162, "sha256": "5028ee5f8f51fa0fcc4ce1c65e691f532deef62b94d6ebe366a722c1d3dcd24c" },
-    "src/lib.rs": { "size": 42906, "sha256": "d9ee517e35d202471a7626a4c85167e2493099d0088bab7cd74ad11deda411ba" },
-    "src/locate.rs": { "size": 12371, "sha256": "33d6132afc282cd5d922a17b6283512e46942a9844fd31f08d4ad5e8e049ae2e" },
-    "src/memory.rs": { "size": 9550, "sha256": "78d8ab7457ca44340be3d8b955e2375956232ed42546d03c695afd5470323883" },
-    "src/pipe.rs": { "size": 18362, "sha256": "8320c617c7477bb1f491fc8cedb34c572303bc83028dc81b5b48ebf602dd61c5" },
-    "src/bin/离线定位.rs": { "size": 1171, "sha256": "96366390413d7ca6834127c92eefc3de6e2687667b136cf1dce4b372393feb1e" }
+    "Cargo.toml": {
+      "size": 497,
+      "sha256": "7a5328a6c8420f7d452e1f18e8d033bb37dc9a9a8a9f32f2cd5fc2fc521528d5"
+    },
+    "Cargo.lock": {
+      "size": 1779,
+      "sha256": "adb601bf4e7865e6790324a9b22c195bcf818bdc477db3dd1ba5dc920e71f267"
+    },
+    "src/anchor.rs": {
+      "size": 36162,
+      "sha256": "990ab26babcf8b073c6d3d7d396d7ef07fe4de435919052335cd8c2207f7350d"
+    },
+    "src/hook.rs": {
+      "size": 35162,
+      "sha256": "5028ee5f8f51fa0fcc4ce1c65e691f532deef62b94d6ebe366a722c1d3dcd24c"
+    },
+    "src/lib.rs": {
+      "size": 42906,
+      "sha256": "d9ee517e35d202471a7626a4c85167e2493099d0088bab7cd74ad11deda411ba"
+    },
+    "src/locate.rs": {
+      "size": 12371,
+      "sha256": "33d6132afc282cd5d922a17b6283512e46942a9844fd31f08d4ad5e8e049ae2e"
+    },
+    "src/memory.rs": {
+      "size": 9550,
+      "sha256": "78d8ab7457ca44340be3d8b955e2375956232ed42546d03c695afd5470323883"
+    },
+    "src/pipe.rs": {
+      "size": 18362,
+      "sha256": "8320c617c7477bb1f491fc8cedb34c572303bc83028dc81b5b48ebf602dd61c5"
+    },
+    "src/bin/离线定位.rs": {
+      "size": 1171,
+      "sha256": "96366390413d7ca6834127c92eefc3de6e2687667b136cf1dce4b372393feb1e"
+    }
   }
 }
