@@ -12,10 +12,13 @@
 """
 
 import os
+import sys
 import threading
 import time
 
-from 帧会话 import 帧会话, 帧, OP_发请求
+from 帧会话 import 帧会话, 帧, OP_发请求, 找载荷pid
+
+_是Windows = (sys.platform == "win32")
 
 
 class 钩子:
@@ -51,7 +54,11 @@ class 钩子:
     # ------------------------------------------------ 连接
     def 连接(self):
         self.帧会话.连接()
-        self.帧会话.连接recv()
+        try:
+            self.帧会话.连接recv()
+        except Exception:
+            self.帧会话.断开()          # control 连上、recv 没连上 → 别留半截连接
+            raise
 
     # ------------------------------------------------ 发包
     def 发包(self, service_cmd, body, 想要回包=True, 超时=8.0):
@@ -163,6 +170,13 @@ class 钩子:
         return {"loggedIn": False}
 
     def pid(self):
+        if _是Windows:
+            # Windows：pid = QQ 主进程 pid，从命名管道 qqhook-control-<pid> 认
+            try:
+                self.载荷pid = 找载荷pid(self.运行时目录)
+            except Exception:                                     # noqa: BLE001
+                self.载荷pid = 0
+            return self.载荷pid
         if self.载荷pid > 0:
             return self.载荷pid
         try:
@@ -178,6 +192,8 @@ class 钩子:
         return 0
 
     def _socket在(self):
+        if _是Windows:
+            return self.pid() > 0
         try:
             for 名 in os.listdir(self.运行时目录):
                 if 名.startswith("mojo.") and ".sock" in 名:
