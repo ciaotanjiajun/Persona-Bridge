@@ -40,6 +40,8 @@ def main():
     os.environ.setdefault("QQ_RUNTIME_DIR", str(值.get("运行时") or ""))
     os.environ.setdefault("QQ_ACTION_PORT", str(值.get("端口") or "3000"))
     os.environ.setdefault("QQ_ACTION_TOKEN", str(值.get("token") or ""))
+    os.environ.setdefault("QQ_WS_REVERSE_URL", str(值.get("反向WS") or ""))
+    os.environ.setdefault("QQ_WS_REVERSE_TOKEN", str(值.get("反向WS令牌") or ""))
     import 协议启动
     协议启动.main()
 

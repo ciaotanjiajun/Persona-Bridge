@@ -36,6 +36,18 @@ def 等载荷(端, 间隔=2, 次数=15):
     return False
 
 
+def 看护重连(端, 间隔=2):
+    """后台补连：启动时载荷还没注入、或 QQ 重启换了新 pid 管道 → 每隔几秒重试，连上即恢复。"""
+    while True:
+        time.sleep(间隔)
+        try:
+            if not 端.钩.帧会话.已连接():
+                端.钩.连接()
+                print("[主] 载荷已补连", flush=True)
+        except Exception:                                         # noqa: BLE001
+            pass
+
+
 def main():
     import 原语服务
     from 协议端 import 协议端
@@ -59,6 +71,24 @@ def main():
     # 2. 原语服务绑定（A1：Python 原语服务，动作层直调）
     原语服务.绑定(端)
 
+    # 2.5 反向 WS（连 AstrBot 等 OneBot 框架）：QQ_WS_REVERSE_URL 有值才启
+    ws反向地址 = os.environ.get("QQ_WS_REVERSE_URL", "").strip()
+    if ws反向地址:
+        try:
+            _源 = os.path.abspath(os.path.join(本层, "..", "..", ".."))
+            for _p in (os.path.join(_源, "OneBot"), _源):
+                if _p not in sys.path:
+                    sys.path.insert(0, _p)
+            import 网络
+            _ws = 网络.WS客户端(端, ws反向地址,
+                               token=os.environ.get("QQ_WS_REVERSE_TOKEN", ""),
+                               角色="Universal")
+            _ws.启动()
+            端._ws客户端集 = [_ws]
+            print("[主] 反向 WS 已启动 → %s" % ws反向地址, flush=True)
+        except Exception as e:                                    # noqa: BLE001
+            print("[主] 反向 WS 起不来：%s" % e, flush=True)
+
     # 3. 起 HTTP 动作服务（动作入口.py 的 worker，供机器人调）—— 后台线程
     import threading
 
@@ -77,6 +107,7 @@ def main():
     # 4. 等载荷 + 跑
     等载荷(端)
     端.跑()
+    threading.Thread(target=看护重连, args=(端,), daemon=True, name="载荷补连").start()
     print("[主] 保活已启动（心跳/看护/登录态轮询）", flush=True)
     print("[主] 主循环挂起（心跳/收发在后台线程跑）", flush=True)
     try:
