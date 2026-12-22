@@ -4,7 +4,7 @@
   "生成时间": "2026-12-21 20:56:18",
   "windows版本": "qqhook-rs-win/0.1.0",
   "windows成品": "D:\\Bot\\协议\\源码\\QQ\\载荷层\\源码层Windows\\成品库Windows\\qqhook.dll",
-  "windows成品sha256": "d8d74a1670ffd36e9e966a906d844844efcf51dc47a4f16d0dbfad7bf53b2836",
+  "windows成品sha256": "b6e3ce2b52ae68ad19046c639bc92cd3fc732ff160c0969491d3036879e384f7",
   "files": {
     "Cargo.toml": {
       "size": 497,
