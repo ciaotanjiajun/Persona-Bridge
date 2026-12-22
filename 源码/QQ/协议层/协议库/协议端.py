@@ -27,6 +27,44 @@ import 注册 as 动作库                                  # noqa: E402  Python
 from 持久化 import 持久化                          # noqa: E402
 import 转写信箱                                    # noqa: E402  语音转写结果信箱
 
+import re as _re                                        # noqa: E402  CQ 码 → OneBot 数组段
+
+_CQ模式 = _re.compile(r"\[CQ:([A-Za-z0-9_\-]+)((?:,[^\]]*)?)\]")
+
+
+def _CQ反转义(文):
+    return (文.replace("&#91;", "[").replace("&#93;", "]")
+              .replace("&#44;", ",").replace("&amp;", "&"))
+
+
+def CQ转段(文本):
+    """OneBot v11 字符串消息（CQ 码）→ 数组段（AstrBot/aiocqhttp 只认数组）。"""
+    段们 = []
+    位 = 0
+    for m in _CQ模式.finditer(文本):
+        if m.start() > 位:
+            段们.append({"type": "text", "data": {"text": _CQ反转义(文本[位:m.start()])}})
+        类型 = m.group(1)
+        数据 = {}
+        for kv in (m.group(2) or "").split(",")[1:]:
+            if "=" in kv:
+                k, v = kv.split("=", 1)
+                数据[k] = _CQ反转义(v)
+        段们.append({"type": 类型, "data": 数据})
+        位 = m.end()
+    if 位 < len(文本) or not 段们:
+        段们.append({"type": "text", "data": {"text": _CQ反转义(文本[位:])}})
+    return 段们
+
+
+def _WS事件(事件):
+    """给反向 WS（AstrBot）的那份：message 从 CQ 字符串换成数组段，其余不动。"""
+    if 事件.get("post_type") == "message" and isinstance(事件.get("message"), str):
+        新 = dict(事件)
+        新["message"] = CQ转段(事件["message"])
+        return 新
+    return 事件
+
 
 class 协议端:
     def _投递循环(self):
@@ -177,9 +215,17 @@ class 协议端:
 
     def 发事件到机器人(self, 事件们):
         for 事件 in 事件们:
+            文本 = json.dumps(事件, ensure_ascii=False)
+            ws文 = None
+            for cli in getattr(self, "_ws客户端集", []):
+                if ws文 is None:
+                    ws文 = json.dumps(_WS事件(事件), ensure_ascii=False)
+                cli.发事件(ws文)
+            if str(self.投递地址 or "").strip().lower() in ("", "off", "none", "-"):
+                continue
             try:
                 req = urllib.request.Request(
-                    self.投递地址, data=json.dumps(事件, ensure_ascii=False).encode(),
+                    self.投递地址, data=文本.encode(),
                     headers={"Content-Type": "application/json"}, method="POST")
                 r = urllib.request.urlopen(req, timeout=8)
             except Exception as e:                                # noqa: BLE001
