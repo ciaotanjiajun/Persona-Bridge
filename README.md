@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Linux%20x64-FCC624?logo=linux&logoColor=black)
 ![OneBot](https://img.shields.io/badge/OneBot-12%20%7C%2011-blue)
 ![UI](https://img.shields.io/badge/UI-Flutter%20Web%20%C2%B7%20Material%203-02569B?logo=flutter)
-![License](https://img.shields.io/badge/License-MIT-green)
+![License](https://img.shields.io/badge/License-GPL--3.0-blue)
 
 ---
 
@@ -318,4 +318,4 @@ for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空�
 
 ## 开源许可
 
-MIT License | Copyright (c) 2026 Rinagi
+GPL-3.0 License | Copyright (c) 2026 Rinagi
