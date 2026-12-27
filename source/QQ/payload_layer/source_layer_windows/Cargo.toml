@@ -1,0 +1,18 @@
+[package]
+name = "qq-payload-windows"
+version = "0.1.0"
+edition = "2021"
+
+# Windows 版 cdylib = 注入用的 qqhook.dll（导出符号 qqhook_* 不 strip）
+[lib]
+name = "qqhook"
+crate-type = ["cdylib"]
+
+[dependencies]
+# 零依赖：Win32 函数手写 extern "system" 声明（src/win.rs），直接链 rust-mingw 的 libkernel32.a
+
+[profile.release]
+opt-level = "s"
+strip = false
+lto = false
+codegen-units = 1

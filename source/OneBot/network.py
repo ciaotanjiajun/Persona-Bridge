@@ -301,7 +301,8 @@ class WS客户端:
     async def _主协程(self):
         while not self._已停:
             try:
-                头 = {"X-Client-Role": self.角色}
+                头 = {"X-Client-Role": self.角色,
+                      "X-Self-ID": str(self._取self_id())}
                 if self.token:
                     头["Authorization"] = "Bearer " + self.token
                 async with websockets.connect(self.url, additional_headers=头,

@@ -27,10 +27,14 @@ QHP1 帧 = 40 字节头（全小端） + cmd + msg + body：
 import os
 import socket
 import struct
+import sys
 import threading
+import time
 
 MAGIC = 0x31504851
 帧头长 = 40
+
+_是Windows = (sys.platform == "win32")
 
 # 帧操作码（跟载荷层 pipe.rs 对齐）
 OP_发请求 = 2       # sendRequest：客户端 → 载荷 → QQ
@@ -130,6 +134,119 @@ def _读满(套, n):
     return bytes(出)
 
 
+# ============ Windows 命名管道（对应 载荷层/源码层Windows/src/pipe.rs） ============
+#   \\.\pipe\qqhook-control-<pid>   发包（op=2 → 载荷真发包）；pid = QQ 主进程 pid
+#   \\.\pipe\qqhook-recv-<pid>      收包/应答（op=6 帧）
+# Python 的 socket 没有命名管道类型，这里把管道当裸文件流读写（DLL 开的是 PIPE_TYPE_BYTE，读写字节流）。
+
+def _枚举管道():
+    r"""\\.\pipe\ 下全部管道名（os.listdir 对设备命名空间不行，用 FindFirstFileW）。"""
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class _找数据(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wt.DWORD), ("ftCreationTime", wt.FILETIME),
+            ("ftLastAccessTime", wt.FILETIME), ("ftLastWriteTime", wt.FILETIME),
+            ("nFileSizeHigh", wt.DWORD), ("nFileSizeLow", wt.DWORD),
+            ("dwReserved0", wt.DWORD), ("dwReserved1", wt.DWORD),
+            ("cFileName", wt.WCHAR * 260), ("cAlternateFileName", wt.WCHAR * 14),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.FindFirstFileW.restype = wt.HANDLE
+    k32.FindFirstFileW.argtypes = [wt.LPCWSTR, ctypes.POINTER(_找数据)]
+    k32.FindNextFileW.argtypes = [wt.HANDLE, ctypes.POINTER(_找数据)]
+    k32.FindClose.argtypes = [wt.HANDLE]
+    数据 = _找数据()
+    句 = k32.FindFirstFileW("\\\\.\\pipe\\*", ctypes.byref(数据))
+    名们 = []
+    if not 句 or 句 == wt.HANDLE(-1).value:
+        return 名们
+    try:
+        while True:
+            名们.append(数据.cFileName)
+            if not k32.FindNextFileW(句, ctypes.byref(数据)):
+                break
+    finally:
+        k32.FindClose(句)
+    return 名们
+
+
+def 找载荷pid(运行时目录=None):
+    """Windows：认 QQ 主进程 pid —— 先读 运行时目录\\载荷pid.txt（注入器写的），
+    再扫 \\.\pipe\ 里的 qqhook-control-<pid>；不管哪条路，都要求 control+recv 两条管道同时在。"""
+    已查 = [None]
+
+    def _在(pid):
+        if 已查[0] is None:
+            已查[0] = {n.lower() for n in _枚举管道()}
+        return (("qqhook-control-%d" % pid) in 已查[0]
+                and ("qqhook-recv-%d" % pid) in 已查[0])
+
+    if 运行时目录:
+        try:
+            with open(os.path.join(运行时目录, "载荷pid.txt"), "r", encoding="utf-8") as _f:
+                pid = int((_f.read() or "").strip())
+            if pid > 0 and _在(pid):
+                return pid
+        except (OSError, ValueError):
+            pass
+    找到 = []
+    for 名 in _枚举管道():
+        低 = 名.lower()
+        if 低.startswith("qqhook-control-"):
+            try:
+                pid = int(低[len("qqhook-control-"):])
+            except ValueError:
+                continue
+            if _在(pid):
+                找到.append(pid)
+    if 找到:
+        return max(找到)
+    raise RuntimeError("找不到载荷命名管道 qqhook-control-<pid>（载荷还没注入？"
+                       "先跑 载荷层\\工具库\\注入器Windows.py --注入）")
+
+
+class _命名管道:
+    """把 Windows 命名管道包成 socket 的用法：settimeout / sendall / recv / close。"""
+
+    def __init__(self, 路, 超时=5.0):
+        截止 = time.time() + 超时
+        while True:
+            try:
+                self._流 = open(路, "r+b", buffering=0)
+                break
+            except OSError as e:
+                if time.time() >= 截止:
+                    raise RuntimeError("连接命名管道失败：%s（%s）" % (路, e))
+                time.sleep(0.05)
+
+    def settimeout(self, _秒):
+        pass  # 连接超时已在 open 重试里实现；读阶段和 Linux 版一样阻塞
+
+    def sendall(self, 数据):
+        视 = memoryview(bytes(数据))
+        发 = 0
+        while 发 < len(视):
+            写 = self._流.write(视[发:])
+            if not 写:
+                raise BrokenPipeError("命名管道写入返回 0")
+            发 += 写
+
+    def recv(self, n):
+        块 = self._流.read(n)
+        if not 块:
+            raise BrokenPipeError("载荷层连接关闭")
+        return 块
+
+    def close(self):
+        try:
+            self._流.close()
+        except OSError:
+            pass
+
+
 class 帧会话:
     """连 QQ 载荷层：control.sock 发包、recv.sock 收包（两条都要接）。"""
 
@@ -148,25 +265,48 @@ class 帧会话:
             pass
         raise RuntimeError("载荷运行时目录里找不到 *%s：%s" % (后缀, self.运行时目录))
 
+    def _找路(self, 通道):
+        """通道 = control / recv。Windows → 命名管道路径；Linux → unix socket 路径。"""
+        if _是Windows:
+            return r"\\.\pipe\qqhook-%s-%d" % (通道, 找载荷pid(self.运行时目录))
+        return self._找socket("%s.sock" % 通道)
+
+    def 断开(self):
+        for 属性 in ("stream", "recv流"):
+            套 = getattr(self, 属性, None)
+            if 套 is not None:
+                try:
+                    套.close()
+                except Exception:                                 # noqa: BLE001
+                    pass
+                setattr(self, 属性, None)
+
     def 已连接(self):
         return self.stream is not None
 
     def 连接(self, 超时=5.0):
-        """连接 control.sock（发包用）。带超时，不无限期卡死（QQ 端连接队列堵时会阻塞）。"""
-        路 = self._找socket("control.sock")
-        套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        套.settimeout(超时)
-        套.connect(路)
-        套.settimeout(None)
+        """连接 control 通道（发包用）。带超时，不无限期卡死（QQ 端连接队列堵时会阻塞）。"""
+        self.断开()
+        路 = self._找路("control")
+        if _是Windows:
+            套 = _命名管道(路, 超时)
+        else:
+            套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            套.settimeout(超时)
+            套.connect(路)
+            套.settimeout(None)
         self.stream = 套
 
     def 连接recv(self, 超时=5.0):
-        """连接 recv.sock（收包/应答用）。**必须单独接** —— 上行/应答全走它。"""
-        路 = self._找socket("recv.sock")
-        套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        套.settimeout(超时)
-        套.connect(路)
-        套.settimeout(None)
+        """连接 recv 通道（收包/应答用）。**必须单独接** —— 上行/应答全走它。"""
+        路 = self._找路("recv")
+        if _是Windows:
+            套 = _命名管道(路, 超时)
+        else:
+            套 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            套.settimeout(超时)
+            套.connect(路)
+            套.settimeout(None)
         self.recv流 = 套
 
     def 发送(self, 帧):
