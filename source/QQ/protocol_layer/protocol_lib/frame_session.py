@@ -134,7 +134,7 @@ def _读满(套, n):
     return bytes(出)
 
 
-# ============ Windows 命名管道（对应 载荷层/源码层Windows/src/pipe.rs） ============
+# ============ Windows 命名管道（对应 source_layer_windows/src/pipe.rs） ============
 #   \\.\pipe\qqhook-control-<pid>   发包（op=2 → 载荷真发包）；pid = QQ 主进程 pid
 #   \\.\pipe\qqhook-recv-<pid>      收包/应答（op=6 帧）
 # Python 的 socket 没有命名管道类型，这里把管道当裸文件流读写（DLL 开的是 PIPE_TYPE_BYTE，读写字节流）。
@@ -205,7 +205,7 @@ def 找载荷pid(运行时目录=None):
     if 找到:
         return max(找到)
     raise RuntimeError("找不到载荷命名管道 qqhook-control-<pid>（载荷还没注入？"
-                       "先跑 载荷层\\工具库\\注入器Windows.py --注入）")
+                       "先跑 source/QQ/payload_layer/utils/injector_windows.py --注入）")
 
 
 class _命名管道:
