@@ -13,8 +13,7 @@ services:
     restart: unless-stopped
     network_mode: host          # 注入要找到 unix socket
     volumes:
-      - ./账号:/app/账号
-      - ./日志:/app/日志
+      - ./数据:/app/数据
       - /run/user/1000:/run/user/1000    # QQ 载荷的 unix socket
       - /tmp/.X11-unix:/tmp/.X11-unix    # 注入器要看进程
     command: ["--平台", "QQ", "--账号", "1508472365"]
@@ -25,7 +24,7 @@ services:
   #   container_name: persona-bridge-bili
   #   restart: unless-stopped
   #   ports: ["4000:4000"]
-  #   volumes: ["./账号:/app/账号", "./日志:/app/日志"]
+  #   volumes: ["./数据:/app/数据"]
   #   command: ["--平台", "哔哩哔哩", "--账号", "3747577092640393"]
   #
   # bridge-dy:
@@ -33,5 +32,5 @@ services:
   #   container_name: persona-bridge-dy
   #   restart: unless-stopped
   #   ports: ["5000:5000"]
-  #   volumes: ["./账号:/app/账号", "./日志:/app/日志"]
+  #   volumes: ["./数据:/app/数据"]
   #   command: ["--平台", "抖音", "--账号", "3911427406435783"]

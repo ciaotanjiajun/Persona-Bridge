@@ -50,13 +50,13 @@
 
 一个给 AI 机器人接平台的接入层，只干一件事：**把某个号接上，然后吐 OneBot**。协议默认 12，向下兼容 11，两代的调用都能接。
 
-- **QQ 协议层**「`源码/QQ/协议层/`」 | 拆两半：**协议原语**「Rust `源码层/`：字段→字节、字节→树解包、构造 Oidb、发包」+ **动作库**「Python `动作库/`：拼包 `造.py`、解包取值 `解树.py`、219 个动作业务」
-- **QQ 载荷层**「`源码/QQ/载荷层/`」 | **Rust 编译物**「`libqq_payload*.so`」，`ptrace + dlopen` 注入客户端进程，挂钩收发包入口，40 字节 QHP1 帧走本地 socket「参照 SnowNative」
-- **QQ 宿主层**「`源码/QQ/宿主层/`」 | 注入器、本机绑定、环境自建
-- **哔哩哔哩**「`源码/哔哩哔哩/协议层/`」 | 纯 HTTP 轮询私信「Python」，同样吐 OneBot，不用注入
-- **抖音**「`源码/抖音/协议层/`」 | 收是 HTTP 轮询私信，发走无头浏览器点抖音自己的前端「Python」，同样吐 OneBot
-- **OneBot 共用层**「`源码/OneBot/`」 | **Rust**：HTTP + token 鉴权 + action 路由 + 12 翻译 + 事件投递；Python 侧留 `服务端.py` 与 `动作worker.py`
-- **控制台**「`源码/控制台/`」 | 连接控制台 `:8000`：`客户端/` 是 Flutter Web，`服务端/` 是 API 与鉴权
+- **QQ 协议层**「`source/QQ/protocol_layer/`」 | 拆两半：**协议原语**「Rust `source_layer/`：字段→字节、字节→树解包、构造 Oidb、发包」+ **动作库**「Python `actions/`：拼包 `造.py`、解包取值 `解树.py`、219 个动作业务」
+- **QQ 载荷层**「`source/QQ/payload_layer/`」 | **Rust 编译物**「`libqq_payload*.so`」，`ptrace + dlopen` 注入客户端进程，挂钩收发包入口，40 字节 QHP1 帧走本地 socket「参照 SnowNative」
+- **QQ 宿主层**「`source/QQ/host_layer/`」 | 注入器、本机绑定、环境自建
+- **哔哩哔哩**「`source/bilibili/protocol_layer/`」 | 纯 HTTP 轮询私信「Python」，同样吐 OneBot，不用注入
+- **抖音**「`source/douyin/protocol_layer/`」 | 收是 HTTP 轮询私信，发走无头浏览器点抖音自己的前端「Python」，同样吐 OneBot
+- **OneBot 共用层**「`source/OneBot/`」 | **Rust**：HTTP + token 鉴权 + action 路由 + 12 翻译 + 事件投递；Python 侧留 `服务端.py` 与 `动作worker.py`
+- **控制台**「`source/console/`」 | 连接控制台 `:8000`：`client/` 是 Flutter Web，`server/` 是 API 与鉴权
 
 ---
 
@@ -66,7 +66,7 @@
 - **12 动作双栈 + 事件按开关**：12 的动作名由 `v12.py` 翻成 11 执行、结果翻回 12 形状；11 的动作原样直通。事件默认 12 格式，对端只认老格式时一个开关回落。
 - **多账号**：一个号一个目录，端口与令牌各自独立；一个号一个 systemd 实例。
 - **分层的唯一判据**：固定 | 必须编译 = Rust，扩展 | 常变 = Python。一个东西定好语言就不再翻。
-- **跨层目录关系只写一处**：`源码/OneBot/层路径.py`，其他文件不许拼路径。
+- **跨层目录关系只写一处**：`source/OneBot/layer_path.py`，其他文件不许拼路径。
 - **认账号不靠猜**：`login.db` 的 `login_table` + 账号目录名 `md5(md5(uid)+"nt_kernel")` 与 `/proc/<pid>/fd` 对得上，才认定这个 pid 是这个号。
 - **连接控制台**：看状态、管账号、翻聊天记录、看日志、重启服务，全中文 Material 3。
 
@@ -80,7 +80,7 @@
 | **哔哩哔哩** | `bili` | 纯 HTTP 轮询私信 | ❌ 不需要 | 私信 | 一个 uid 一个实例 |
 | **抖音** | `dy` | 收：HTTP 轮询；发：无头浏览器点前端 | ✅ 需要「登录一次扫码」 | 私信 \| 群 \| 评论 | 一个 uid 一个实例 |
 
-> 抖音登录用 `源码/抖音/协议层/协议库/扫码登录.py` 开有头 Chromium「固定 `浏览器资料/`，登录态正本」，人扫码后从 CDP 读登录态写回 `账号信息.yaml` 并验活。
+> 抖音登录用 `source/douyin/protocol_layer/protocol_lib/qr_login.py` 开有头 Chromium「固定 `浏览器资料/`，登录态正本」，人扫码后从 CDP 读登录态写回 `账号信息.yaml` 并验活。
 
 ---
 
@@ -159,7 +159,7 @@
 
 ## OneBot 12
 
-**协议是 OneBot 12，向下兼容 11。** 翻译全在 `源码/OneBot/v12.py`，不含 QQ 知识。
+**协议是 OneBot 12，向下兼容 11。** 翻译全在 `source/OneBot/v12.py`，不含 QQ 知识。
 
 - **动作**：`/get_self_info`、`/send_message`、`/get_supported_actions` 这类 12 的名字，由 `v12.py` 翻成 11 的动作去执行，结果再翻回 12 的形状「ID 全变字符串」。11 的 `send_group_msg`、`get_login_info` 原样直通 | 两代客户端能同时接在同一个端口上。
 - **认代**：路径带 `/v12/` 前缀，或请求头 `X-OneBot-Version: 12`，或动作名只有 12 才有 | 命中一条就按 12 处理。
@@ -175,22 +175,22 @@
 python3 -m pip install -r requirements.txt
 
 # 1) 起协议端（QQ 需要本机客户端已登录并被注入）
-./启动.sh                      # 默认起 QQ 协议端（:3000）
-./启动.sh status               # 看各实例状态
-./启动.sh qq <uin>             # 指定账号
-./启动.sh bili <uid>
-./启动.sh dy  <uid>
-./停止.sh
+./start.sh                      # 默认起 QQ 协议端（:3000）
+./start.sh status               # 看各实例状态
+./start.sh qq <uin>             # 指定账号
+./start.sh bili <uid>
+./start.sh dy  <uid>
+./stop.sh
 
 # 2) 起连接控制台
-python3 源码/控制台/服务.py     # http://127.0.0.1:8000
+python3 source/console/service.py     # http://127.0.0.1:8000
 ```
 
 注入是单独的步骤「QQ 客户端不归本项目管，你自己打开、自己登录」：
 
 ```bash
-python3 源码/QQ/宿主层/工具库/注入.py                    # 看哪些 QQ 在跑、各是哪个号、注入没有
-python3 源码/QQ/宿主层/工具库/注入.py --注入 <pid|uin>   # 挂载荷
+python3 source/QQ/host_layer/utils/inject.py                    # 看哪些 QQ 在跑、各是哪个号、注入没有
+python3 source/QQ/host_layer/utils/inject.py --注入 <pid|uin>   # 挂载荷
 ```
 
 > Debian 系默认 `ptrace_scope=1`，注入会 `Operation not permitted`。持久化关掉：
@@ -216,13 +216,13 @@ python3 源码/QQ/宿主层/工具库/注入.py --注入 <pid|uin>   # 挂载荷
 
 ```bash
 # 手动起协议端（不走 systemd 时）
-python3 源码/启动入口.py --平台 QQ --账号 <uin>
+python3 source/launcher.py --平台 QQ --账号 <uin>
 
 # 控制台
-python3 源码/控制台/服务.py
+python3 source/console/service.py
 
 # 前端改了之后重新构建（产物由服务端读盘托管）
-cd 源码/控制台/客户端 && flutter build web --release
+cd source/console/client && flutter build web --release
 
 # systemd
 systemctl --user restart persona-bridge-qq
@@ -230,8 +230,8 @@ systemctl --user restart 'persona-bridge-bili@<uid>'
 journalctl --user -u persona-bridge-qq -n 100 --no-pager
 
 # 永久测试（离线，不需要 QQ 在线；全绿打 PASS）
-cd 源码/QQ/协议层/协议库
-for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空间评论 / 空间配图 / 闪传送 / 私聊文件 / 私聊文件解码 / 图片上传 / 消息索引序号 / 引用段 / 语音段 / 语音发送 / at段 / gotrpc 回包
+cd source/QQ/protocol_layer/protocol_lib
+for t in actions/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空间评论 / 空间配图 / 闪传送 / 私聊文件 / 私聊文件解码 / 图片上传 / 消息索引序号 / 引用段 / 语音段 / 语音发送 / at段 / gotrpc 回包
 ```
 
 ---
@@ -243,8 +243,8 @@ for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空�
 | 这个号用哪个端口、往哪投递、token | `数据/账号/<平台>/<号>/账号信息.yaml` |
 | 推出去的事件回落到 11 | 同一文件的 `协议版本: 11`，不写就是 12 |
 | 账号清单「哪个号、哪个目录、运行时」 | `账号索引.yaml`「由 `注入.py` 按目录自动重写」 |
-| 控制台显示与账号索引 | `源码/控制台/控制台配置.yaml`、`账号索引.yaml` |
-| 本机地址绑定 | `源码/QQ/宿主层/本机绑定.json`「自动生成，不进 Git」 |
+| 控制台显示与账号索引 | `source/console/console_config.yaml`、`账号索引.yaml` |
+| 本机地址绑定 | `source/QQ/host_layer/本机绑定.json`「自动生成，不进 Git」 |
 
 **这个仓库里没有任何账号数据**：uin 目录、cookie、token、注入产物、抓包样本全在 `.gitignore` 里。
 
@@ -254,31 +254,31 @@ for t in 动作库/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空�
 
 ```
 连接/
-├── 启动.sh / 停止.sh                协议端启停（systemd --user）
+├── start.sh / stop.sh                协议端启停（systemd --user）
 ├── 账号索引.yaml                    账号清单（自动生成部分别手改）
 ├── Dockerfile / docker-compose.yml
 ├── requirements.txt
-├── 源码/
-│   ├── 启动入口.py                  手动入口（--平台 QQ|bili|dy --账号 <号>）
+├── source/
+│   ├── launcher.py                  手动入口（--平台 QQ|bili|dy --账号 <号>）
 │   ├── QQ/
-│   │   ├── 协议层/协议库/源码层/    Rust 协议原语 + 服务引擎
-│   │   ├── 协议层/协议库/动作库/    Python 动作层（造.py · 解树.py · 各动作业务）
-│   │   ├── 协议层/契约库/           接口目录 · 账号模板
-│   │   ├── 载荷层/                  Rust（源码层/）+ 成品库/（.so）
-│   │   └── 宿主层/                  工具库/（注入.py · 锚探针 · 联调台）· 脚本库 · 本机绑定
-│   ├── 哔哩哔哩/协议层/             私信 → OneBot（轮询，无注入）
-│   ├── 抖音/协议层/                 私信 → OneBot（轮询 + 浏览器桥）
+│   │   ├── protocol_layer/protocol_lib/source_layer/    Rust 协议原语 + 服务引擎
+│   │   ├── protocol_layer/protocol_lib/actions/    Python 动作层（造.py · 解树.py · 各动作业务）
+│   │   ├── protocol_layer/contracts/           接口目录 · 账号模板
+│   │   ├── payload_layer/                  Rust（源码层/）+ artifacts/（.so）
+│   │   └── host_layer/                  utils/（注入.py · 锚探针 · 联调台）· 脚本库 · 本机绑定
+│   ├── bilibili/protocol_layer/             私信 → OneBot（轮询，无注入）
+│   ├── douyin/protocol_layer/                 私信 → OneBot（轮询 + 浏览器桥）
 │   ├── OneBot/                      共用层：Rust 骨架 + Python 投递/动作 worker
 │   │   ├── 服务端.py                事件 POST 给对端 + OneBot端 基类
 │   │   ├── 动作worker.py            B站/抖音动作面挂到 Rust 骨架
 │   │   ├── 轮询骨架.py              B站/抖音共用轮询循环（退避 / 风控 / 停机）
 │   │   └── 层路径.py                ★ 跨层目录关系只写在这一个文件
-│   ├── 控制台/                      连接控制台（:8000）
-│   │   ├── 客户端/                  Flutter Web
-│   │   └── 服务端/                  API · 鉴权 · 两端状态
+│   ├── console/                      连接控制台（:8000）
+│   │   ├── client/                  Flutter Web
+│   │   └── server/                  API · 鉴权 · 两端状态
 │   └── 共享/                        两个控制台共用的小件
 ├── 数据/（不进 Git）                账号 / 日志 / 运行时
-├── 文档/                            说明与实测记录
+├── docs/                            说明与实测记录
 └── README.md
 ```
 

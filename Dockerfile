@@ -6,8 +6,7 @@
 # 跑（一个人格一个容器，需要 QQ 客户端在**同主机**已登录才能注入）：
 #   docker run -d --name persona-bridge-qq \
 #     --network host \
-#     -v $PWD/账号:/app/账号 \
-#     -v $PWD/日志:/app/日志 \
+#     -v $PWD/数据:/app/数据 \
 #     -v /tmp/.X11-unix:/tmp/.X11-unix \
 #     -v /run/user/1000:/run/user/1000 \
 #     persona-bridge --平台 QQ --账号 1508472365
@@ -29,11 +28,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-VOLUME ["/app/账号", "/app/日志"]
+VOLUME ["/app/数据"]
 
 # OneBot 3000（QQ 协议端）
 EXPOSE 3000
 
 # 启动：按平台 + 账号起对应协议端
-ENTRYPOINT ["python3", "启动入口.py"]
+ENTRYPOINT ["python3", "source/launcher.py"]
 CMD ["--平台", "QQ", "--账号", "1508472365"]
