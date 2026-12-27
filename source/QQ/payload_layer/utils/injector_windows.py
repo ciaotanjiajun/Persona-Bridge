@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-r"""注入器Windows.py —— 给运行中的 Windows QQ 主进程（QQ.exe 无 --type= 的那个）挂 qqhook.dll。
+r"""injector_windows.py —— 给运行中的 Windows QQ 主进程（QQ.exe 无 --type= 的那个）挂 qqhook.dll。
 
-跟 Linux 版 `工具库/注入器` 同一分工：只负责"找到 QQ 主进程 → 挂载荷 → 确认管道起来"，
+跟 Linux 版 `utils/injector` 同一分工：只负责"找到 QQ 主进程 → 挂载荷 → 确认管道起来"，
 QQ 登录/启动不归这里管（用户自己开官方 QQ 登录）。
 
 做法：OpenProcess → VirtualAllocEx 写 DLL 路径（UTF-16）→ CreateRemoteThread(LoadLibraryW)
 → 等远程线程返回 → 轮询 \\.\pipe\qqhook-control-<pid> 出现。
 
 用法（用协议端 venv 的 python 或任意 64 位 Python 3）：
-  python 注入器Windows.py                 看：QQ 进程列表 / 是否已挂 qqhook.dll / 管道在不在
-  python 注入器Windows.py --注入          自动挑 QQ 主进程注入
-  python 注入器Windows.py --注入 <pid>    指定 pid 注入
+  python injector_windows.py                 看：QQ 进程列表 / 是否已挂 qqhook.dll / 管道在不在
+  python injector_windows.py --注入          自动挑 QQ 主进程注入
+  python injector_windows.py --注入 <pid>    指定 pid 注入
 """
 
 import argparse
@@ -24,9 +24,9 @@ import subprocess
 import sys
 import time
 
-本目录 = os.path.dirname(os.path.abspath(__file__))                 # 载荷层\工具库
+本目录 = os.path.dirname(os.path.abspath(__file__))                 # payload_layer\utils
 载荷层 = os.path.dirname(本目录)                                      # 载荷层
-DLL = os.path.join(载荷层, "源码层Windows", "成品库Windows", "qqhook.dll")
+DLL = os.path.join(载荷层, "source_layer_windows", "artifacts_windows", "qqhook.dll")
 协议根 = os.path.dirname(os.path.dirname(os.path.dirname(载荷层)))   # D:\Bot\协议
 运行时基 = os.path.join(协议根, "数据", "运行时")
 

@@ -1,14 +1,14 @@
 {
-  "说明": "Linux 载荷层源码（源码层）上次同步到 Windows 版时的文件指纹；每日定时任务据此判断 Linux 源码是否有更新",
-  "linux源码目录": "D:\\Bot\\协议\\源码\\QQ\\载荷层\\源码层",
-  "生成时间": "2026-12-21 20:56:18",
+  "说明": "Linux 载荷层源码（source_layer）上次同步到 Windows 版时的文件指纹；每日定时任务据此判断 Linux 源码是否有更新",
+  "linux源码目录": "D:\\Bot\\协议\\source\\QQ\\payload_layer\\source_layer",
+  "生成时间": "2026-12-28 07:24:11",
   "windows版本": "qqhook-rs-win/0.1.0",
-  "windows成品": "D:\\Bot\\协议\\源码\\QQ\\载荷层\\源码层Windows\\成品库Windows\\qqhook.dll",
+  "windows成品": "D:\\Bot\\协议\\source\\QQ\\payload_layer\\source_layer_windows\\artifacts_windows\\qqhook.dll",
   "windows成品sha256": "b6e3ce2b52ae68ad19046c639bc92cd3fc732ff160c0969491d3036879e384f7",
   "files": {
     "Cargo.toml": {
-      "size": 497,
-      "sha256": "7a5328a6c8420f7d452e1f18e8d033bb37dc9a9a8a9f32f2cd5fc2fc521528d5"
+      "size": 499,
+      "sha256": "7ba02999b04cc02a1e7a1ea180b7cf404ad60587351c0175d8954aa6f0d5d255"
     },
     "Cargo.lock": {
       "size": 1779,
@@ -38,7 +38,7 @@
       "size": 18362,
       "sha256": "8320c617c7477bb1f491fc8cedb34c572303bc83028dc81b5b48ebf602dd61c5"
     },
-    "src/bin/离线定位.rs": {
+    "src/bin/offline_locate.rs": {
       "size": 1171,
       "sha256": "96366390413d7ca6834127c92eefc3de6e2687667b136cf1dce4b372393feb1e"
     }
