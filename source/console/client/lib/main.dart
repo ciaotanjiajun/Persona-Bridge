@@ -592,8 +592,6 @@ class _TopBarState extends State<TopBar> {
                         children: [
                           Text(_visit.isEmpty ? '本机' : _visit,
                               overflow: TextOverflow.visible,
-                              softWrap: false,
-                              maxLines: 1,
                               style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
                         ],
                       ),
@@ -645,8 +643,6 @@ class _TopBarState extends State<TopBar> {
           const SizedBox(width: 6),
           Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
               overflow: TextOverflow.visible,
-              softWrap: false,
-              maxLines: 1,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -756,8 +752,6 @@ class _LookDialogState extends State<LookDialog> {
                         children: [
                           Text(name,
                               overflow: TextOverflow.visible,
-                              softWrap: false,
-                              maxLines: 1,
                               style: const TextStyle(fontSize: 13)),
                         ],
                       ),

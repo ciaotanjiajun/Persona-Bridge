@@ -467,8 +467,7 @@ class _AccountsPageState extends State<AccountsPage> {
           children: const [
             Text('自动注入 已暂停',
                 overflow: TextOverflow.visible,
-                softWrap: false,
-                maxLines: 1),
+),
           ],
         ),
         onPressed: () async {
@@ -485,8 +484,7 @@ class _AccountsPageState extends State<AccountsPage> {
         children: [
           Text('自动注入 ${on ? '开' : '关'}',
               overflow: TextOverflow.visible,
-              softWrap: false,
-              maxLines: 1),
+),
         ],
       ),
       onPressed: () async {
@@ -508,8 +506,7 @@ class _AccountsPageState extends State<AccountsPage> {
         children: [
           Text('自启 ${on ? '开' : '关'}',
               overflow: TextOverflow.visible,
-              softWrap: false,
-              maxLines: 1),
+),
         ],
       ),
       onPressed: () async {
