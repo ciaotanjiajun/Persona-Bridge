@@ -31,6 +31,10 @@ Future<void> main() async {
   runApp(PanelApp(prefs: prefs));
 }
 
+/// 正文与顶栏共用的居中限宽，与机器控制台(:8100)一致；
+/// 顶栏同宽居中，让标识与页头标题钉在同一条竖线上。
+const kContentMaxWidth = 1440.0;
+
 /// 外观状态：莫奈取色 + 动效档。各页都拿它换主题。
 class Look extends ChangeNotifier {
   Look(this._prefs) {
@@ -323,14 +327,14 @@ class _ShellState extends State<Shell> {
               children: [
                 TopBar(look: widget.look),
                 Expanded(
-                  // 正文居中限宽 1280：跟机器控制台(:8100)同一套 —— 窄窗口照常铺满，
-                  // 宽屏两侧留适度边距（约 175），既不似 960 留白过大，也不像全铺满拉散卡片。
+                  // 正文居中限宽 1440：跟机器控制台(:8100)同一套 —— 窄窗口照常铺满，
+                  // 宽屏两侧留适度边距（约 100），既不留白过大也不拉散卡片；顶栏同宽对齐。
                   // 不要包 AnimatedSwitcher/KeyedSubtree(ValueKey(_i))：切页换 key 会把
                   // 整棵 IndexedStack 重建，保活和懒加载都白做，还会每切一次重发一轮请求。
                   child: Align(
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1280),
+                      constraints: const BoxConstraints(maxWidth: kContentMaxWidth),
                       child: SizedBox.expand(
                         // IndexedStack 保活已访问过的页面：切换时旧页 State 不销毁，
                         // 切回来数据还在、不转圈；没访问过的页先占位，不提前发请求。
@@ -570,45 +574,54 @@ class _TopBarState extends State<TopBar> {
     return Material(
       color: s.surface.withValues(alpha: 0.88),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
           border: Border(
               bottom:
                   BorderSide(color: s.outlineVariant.withValues(alpha: 0.45))),
         ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: s.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Tooltip(
-                message: _build.isEmpty ? '构建号读不到' : '构建 $_build',
-                child: Text(_visit.isEmpty ? '本机' : _visit,
-                    style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+        // 顶栏内容跟正文共用同一条 1440 居中基准线，左右边距严丝合缝。
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kContentMaxWidth),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
                 children: [
-                  for (final e in _endpoints)
-                    _chip(e['平台'].toString(), e['号'].toString(), e['端口'].toString()),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: s.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Tooltip(
+                      message: _build.isEmpty ? '构建号读不到' : '构建 $_build',
+                      child: Text(_visit.isEmpty ? '本机' : _visit,
+                          style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final e in _endpoints)
+                          _chip(e['平台'].toString(), e['号'].toString(), e['端口'].toString()),
+                      ],
+                    ),
+                  ),
+                  if (narrow)
+                    IconButton(
+                      onPressed: () => showDialog<void>(
+                          context: context, builder: (c) => LookDialog(look: widget.look)),
+                      icon: const Icon(Icons.palette_outlined),
+                      tooltip: '外观',
+                    ),
                 ],
               ),
             ),
-            if (narrow)
-              IconButton(
-                onPressed: () => showDialog<void>(
-                    context: context, builder: (c) => LookDialog(look: widget.look)),
-                icon: const Icon(Icons.palette_outlined),
-                tooltip: '外观',
-              ),
-          ],
+          ),
         ),
       ),
     );
