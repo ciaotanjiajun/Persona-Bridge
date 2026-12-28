@@ -198,27 +198,80 @@ def 启动(平台, uin, 重启=False):
             "注入成功会自动接上" % (词, 单元, 进程.pid, 端口号))
 
 
-def _扫描入口pid(平, uin):
-    """pid 文件不在/过期时，按 入口路径 + 账号 在 /proc 里找一次（只认本用户）。"""
+def _进程命令行(进程号):
     try:
-        入口, _, 参数 = _入口(平, uin)
-    except RuntimeError:
+        with open("/proc/%d/cmdline" % 进程号, "rb") as f:
+            return [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
+    except OSError:
         return []
+
+
+def _扫描入口pid(平, uin):
+    """pid 文件不在/过期时，按 协议端脚本名 + 账号 在 /proc 里找一次（只认本用户）。
+
+    不比对完整入口路径：源码目录一旦改名（bilibili -> 哔哩哔哩），旧进程 cmdline
+    里还是旧路径，按完整路径就扫不到，旧进程继续占着端口，新进程 bind 失败。
+    """
     命中 = []
     参数末尾 = str(uin)
+    脚本 = ("protocol_side.py", "account_start.py")
     for 名 in os.listdir("/proc"):
         if not 名.isdigit():
             continue
         进程号 = int(名)
+        段 = _进程命令行(进程号)
+        if 参数末尾 in 段 and any(any(x.endswith(s) for s in 脚本) for x in 段):
+            命中.append(进程号)
+    return 命中
+
+
+def _占端口pid(端口号):
+    """端口已被 LISTEN 但 pid 文件过期时，按 socket inode 反查占用进程。
+
+    只认命令行里带协议端脚本名的进程，避免误杀同端口上的其它服务。
+    """
+    try:
+        port = int(端口号)
+    except (TypeError, ValueError):
+        return []
+    inodes = set()
+    for 表 in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
-            with open("/proc/%d/cmdline" % 进程号, "rb") as f:
-                段 = [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
+            with open(表, encoding="utf-8") as f:
+                行们 = f.read().splitlines()[1:]
         except OSError:
             continue
-        if not 段:
+        for 行 in 行们:
+            列 = 行.split()
+            if len(列) < 10 or 列[3] != "0A":  # 0A = LISTEN
+                continue
+            try:
+                if int(列[1].rsplit(":", 1)[1], 16) == port:
+                    inodes.add(列[9])
+            except (IndexError, ValueError):
+                continue
+    if not inodes:
+        return []
+    命中 = []
+    for 名 in os.listdir("/proc"):
+        if not 名.isdigit():
             continue
-        if 入口 in 段 and 参数末尾 in 段:
-            命中.append(进程号)
+        进程号 = int(名)
+        目录 = "/proc/%d/fd" % 进程号
+        try:
+            for fd in os.listdir(目录):
+                try:
+                    链 = os.readlink(os.path.join(目录, fd))
+                except OSError:
+                    continue
+                if 链.startswith("socket:[") and 链[8:-1] in inodes:
+                    段 = _进程命令行(进程号)
+                    if any(any(x.endswith(s) for s in ("protocol_side.py", "account_start.py"))
+                           for x in 段):
+                        命中.append(进程号)
+                    break
+        except OSError:
+            continue
     return 命中
 
 
@@ -230,6 +283,8 @@ def 停止(平台, uin, 安静=False):
         raise RuntimeError("认不出的平台/账号：%s / %s" % (平台, uin))
     pid = 当前pid(单元)
     候选 = [pid] if pid else _扫描入口pid(平, uin)
+    if not 候选:
+        候选 = _占端口pid(端口(平, uin))
     if not 候选:
         for 路 in (_pid路径(单元),):
             try:
