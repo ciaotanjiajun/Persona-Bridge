@@ -1954,7 +1954,7 @@ def 协议端单元(uin, 值=None, 平台=""):
     uin = str(uin or "").strip()
     名 = _值平台(值) if isinstance(值, dict) else ""
     名 = 名 or str(平台 or "").strip() or _账号平台(uin)
-    名 = 本地进程.规范平台(名)
+    名 = str(名 or "").strip()
     if 名 not in 层路径.平台们:
         raise RuntimeError("账号 %s 认不出平台：%r" % (uin, 名))
     return 层路径.协议端单元(名, uin) or ""
@@ -2117,7 +2117,7 @@ def 服务动作(名, 动作):
 
     # protocol：QQ 的所有号
     号们 = [u for u, v in 全部账号配置().items()
-            if (本地进程.规范平台(_值平台(v) or _账号平台(u)) == "QQ")]
+            if str(_值平台(v) or _账号平台(u) or "").strip() == "QQ"]
     if not 号们:
         raise RuntimeError("没有 QQ 账号配置，不知道该起哪个协议端")
     行 = []

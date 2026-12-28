@@ -53,8 +53,8 @@
 - **QQ 协议层**「`source/QQ/protocol_layer/`」 | 拆两半：**协议原语**「Rust `source_layer/`：字段→字节、字节→树解包、构造 Oidb、发包」+ **动作库**「Python `actions/`：拼包 `造.py`、解包取值 `解树.py`、219 个动作业务」
 - **QQ 载荷层**「`source/QQ/payload_layer/`」 | **Rust 编译物**「`libqq_payload*.so`」，`ptrace + dlopen` 注入客户端进程，挂钩收发包入口，40 字节 QHP1 帧走本地 socket「参照 SnowNative」
 - **QQ 宿主层**「`source/QQ/host_layer/`」 | 注入器、本机绑定、环境自建
-- **哔哩哔哩**「`source/bilibili/protocol_layer/`」 | 纯 HTTP 轮询私信「Python」，同样吐 OneBot，不用注入
-- **抖音**「`source/douyin/protocol_layer/`」 | 收是 HTTP 轮询私信，发走无头浏览器点抖音自己的前端「Python」，同样吐 OneBot
+- **哔哩哔哩**「`source/哔哩哔哩/protocol_layer/`」 | 纯 HTTP 轮询私信「Python」，同样吐 OneBot，不用注入
+- **抖音**「`source/抖音/protocol_layer/`」 | 收是 HTTP 轮询私信，发走无头浏览器点抖音自己的前端「Python」，同样吐 OneBot
 - **OneBot 共用层**「`source/OneBot/`」 | **Rust**：HTTP + token 鉴权 + action 路由 + 12 翻译 + 事件投递；Python 侧留 `服务端.py` 与 `动作worker.py`
 - **控制台**「`source/console/`」 | 连接控制台 `:8000`：`client/` 是 Flutter Web，`server/` 是 API 与鉴权
 
@@ -74,13 +74,15 @@
 
 ## 支持的平台
 
-| 平台 | 标识 | 接法 | 需不需要注入 | 消息 | 账号单位 |
+| 平台 | 单元前缀 | 接法 | 需不需要注入 | 消息 | 账号单位 |
 | :--- | :---: | :--- | :---: | :--- | :--- |
-| **QQ** | `qq` | 注入本机客户端，复用其登录态 | ✅ 需要 | 群聊 \| 私聊 \| 通知 \| 请求 | 一个 QQ 号一个实例 |
-| **哔哩哔哩** | `bili` | 纯 HTTP 轮询私信 | ❌ 不需要 | 私信 | 一个 uid 一个实例 |
-| **抖音** | `dy` | 收：HTTP 轮询；发：无头浏览器点前端 | ✅ 需要「登录一次扫码」 | 私信 \| 群 \| 评论 | 一个 uid 一个实例 |
+| **QQ** | `persona-bridge-qq` | 注入本机客户端，复用其登录态 | ✅ 需要 | 群聊 \| 私聊 \| 通知 \| 请求 | 一个 QQ 号一个实例 |
+| **哔哩哔哩** | `persona-bridge-bili` | 纯 HTTP 轮询私信 | ❌ 不需要 | 私信 | 一个 uid 一个实例 |
+| **抖音** | `persona-bridge-dy` | 收：HTTP 轮询；发：无头浏览器点前端 | ✅ 需要「登录一次扫码」 | 私信 \| 群 \| 评论 | 一个 uid 一个实例 |
 
-> 抖音登录用 `source/douyin/protocol_layer/protocol_lib/qr_login.py` 开有头 Chromium「固定 `浏览器资料/`，登录态正本」，人扫码后从 CDP 读登录态写回 `账号信息.yaml` 并验活。
+> 平台名全项目只用中文全称 `QQ` / `哔哩哔哩` / `抖音`：源码目录、账号目录、接口参数、命令行参数都是它本身，英文只用于 pid 文件名用的单元前缀。
+>
+> 抖音登录用 `source/抖音/protocol_layer/protocol_lib/qr_login.py` 开有头 Chromium「固定 `浏览器资料/`，登录态正本」，人扫码后从 CDP 读登录态写回 `账号信息.yaml` 并验活。
 
 ---
 
@@ -177,9 +179,9 @@ python3 -m pip install -r requirements.txt
 # 1) 起协议端（QQ 需要本机客户端已登录并被注入）
 ./start.sh                      # 默认起 QQ 协议端（:3000）
 ./start.sh status               # 看各实例状态
-./start.sh qq <uin>             # 指定账号
-./start.sh bili <uid>
-./start.sh dy  <uid>
+./start.sh QQ <uin>            # 指定账号
+./start.sh 哔哩哔哩 <uid>
+./start.sh 抖音 <uid>
 ./stop.sh
 
 # 2) 起连接控制台
@@ -259,15 +261,15 @@ for t in actions/测试*.py; do python3 "$t" | tail -1; done   # 12 组：空间
 ├── Dockerfile / docker-compose.yml
 ├── requirements.txt
 ├── source/
-│   ├── launcher.py                  手动入口（--平台 QQ|bili|dy --账号 <号>）
+│   ├── launcher.py                  手动入口（--平台 QQ|哔哩哔哩|抖音 --账号 <号>）
 │   ├── QQ/
 │   │   ├── protocol_layer/protocol_lib/source_layer/    Rust 协议原语 + 服务引擎
 │   │   ├── protocol_layer/protocol_lib/actions/    Python 动作层（造.py · 解树.py · 各动作业务）
 │   │   ├── protocol_layer/contracts/           接口目录 · 账号模板
 │   │   ├── payload_layer/                  Rust（源码层/）+ artifacts/（.so）
 │   │   └── host_layer/                  utils/（注入.py · 锚探针 · 联调台）· 脚本库 · 本机绑定
-│   ├── bilibili/protocol_layer/             私信 → OneBot（轮询，无注入）
-│   ├── douyin/protocol_layer/                 私信 → OneBot（轮询 + 浏览器桥）
+│   ├── 哔哩哔哩/protocol_layer/             私信 → OneBot（轮询，无注入）
+│   ├── 抖音/protocol_layer/                 私信 → OneBot（轮询 + 浏览器桥）
 │   ├── OneBot/                      共用层：Rust 骨架 + Python 投递/动作 worker
 │   │   ├── 服务端.py                事件 POST 给对端 + OneBot端 基类
 │   │   ├── 动作worker.py            B站/抖音动作面挂到 Rust 骨架

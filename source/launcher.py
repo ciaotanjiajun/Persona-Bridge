@@ -2,14 +2,14 @@
 """launcher.py —— 容器化启动入口：按平台 + 账号起对应协议端。
 
 容器里没 systemd，所以不走 `启动.sh`（它调 systemctl）。
-跟 `启动.sh` 一致的逻辑：把 --平台 / --账号 翻译成对应协议端，前台跑。
+跟 `start.sh` 一致的逻辑：按 --平台 / --账号 找到对应协议端，前台跑。
 
 用法：
     python3 launcher.py --平台 QQ --账号 1508472365
     python3 launcher.py --平台 哔哩哔哩 --账号 3747577092640393
     python3 launcher.py --平台 抖音  --账号 3911427406435783
 
-平台：QQ / 哔哩哔哩 / 抖音（必须写规范名，不收简称、不猜大小写）
+平台：QQ / 哔哩哔哩 / 抖音（全项目统一中文全称，不收英文别名）
 账号：QQ 号 / 平台 uid。不传就取 数据/账号/<平台>/ 下第一个目录。
 
 各平台协议端形态（2026-12-10 更新）：
@@ -21,18 +21,9 @@ import os
 import sys
 
 
-def _平台目录(平台):
-    表 = {"QQ": "QQ", "哔哩哔哩": "哔哩哔哩", "抖音": "抖音"}
-    文 = str(平台 or "").strip()
-    if 文 not in 表:
-        print("不认识的平台：%s（只认 QQ / 哔哩哔哩 / 抖音）" % 平台, file=sys.stderr)
-        sys.exit(2)
-    return 表[文]
-
-
-def _默认账号(平台目):
+def _默认账号(平台):
     根 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                      "数据", "账号", 平台目)
+                      "数据", "账号", 平台)
     try:
         for 名 in sorted(os.listdir(根)):
             if os.path.isdir(os.path.join(根, 名)):
@@ -80,15 +71,15 @@ def main():
     ap.add_argument("--账号", default="", help="QQ 号 / 平台 uid。留空取第一个")
     args = ap.parse_args()
 
-    平台目 = _平台目录(args.平台)
-    账号 = args.账号 or _默认账号(平台目)
+    平台 = str(args.平台 or "").strip()
+    账号 = args.账号 or _默认账号(平台)
     if not 账号:
-        print("数据/账号/%s/ 下没有目录，没法起" % 平台目, file=sys.stderr)
+        print("数据/账号/%s/ 下没有目录，没法起" % 平台, file=sys.stderr)
         sys.exit(1)
 
-    本层 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 平台目, "protocol_layer")
+    本层 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 平台, "protocol_layer")
 
-    if 平台目 == "QQ":
+    if 平台 == "QQ":
         _起QQ(本层, 账号)      # Python main.py
     else:
         _起Python(本层, 账号)  # 哔哩哔哩 / 抖音：Python 协议端.py

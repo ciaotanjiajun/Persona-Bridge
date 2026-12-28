@@ -28,36 +28,13 @@ import layer_path as 层路径
 协议根 = 层路径.连接根
 运行目录 = os.path.join(协议根, "数据", "运行")
 日志目录 = os.path.join(协议根, "数据", "日志")
-# 端口起点跟 层路径.端口段表 共用一份，别各抄一张表
+# 端口起点跟 层路径.端口段表 共用一份，别各抄一张表。
+# 平台名全项目只用中文全称：源码目录、账号目录、平台参数都是它本身，不做别名判断。
 默认端口 = 层路径.端口段表
-
-# 规范平台名 = 前端 / 账号目录 / 单元模板用的中文全称（QQ / 哔哩哔哩 / 抖音）。
-# 别名（含源码目录名 bilibili/douyin）一律归一到全称，别把英文目录名混进单元映射。
-_平台别名 = {
-    "qq": "QQ", "QQ": "QQ",
-    "bili": "哔哩哔哩", "哔哩": "哔哩哔哩",
-    "bilibili": "哔哩哔哩", "哔哩哔哩": "哔哩哔哩",
-    "dy": "抖音", "抖音": "抖音", "douyin": "抖音",
-}
-
-# 规范平台名 -> source/ 下的英文协议层目录名（只有源码路径用英文）
-_源码目录 = {
-    "QQ": "QQ", "哔哩哔哩": "bilibili", "抖音": "douyin",
-}
-
-
-def 规范平台(名):
-    return _平台别名.get(str(名 or "").strip(), str(名 or "").strip())
-
-
-def 源码平台(平台):
-    """协议端入口所在的 source/ 目录名。"""
-    平 = 规范平台(平台)
-    return _源码目录.get(平, 平)
 
 
 def 单元名(平台, uin):
-    return 层路径.协议端单元(规范平台(平台), str(uin or "").strip())
+    return 层路径.协议端单元(str(平台 or "").strip(), str(uin or "").strip())
 
 
 def _pid路径(单元):
@@ -90,7 +67,7 @@ def 当前pid(单元):
 
 
 def 端口(平台, uin):
-    平 = 规范平台(平台)
+    平 = str(平台 or "").strip()
     路 = os.path.join(层路径.账号根, 平, str(uin or ""), "账号信息.yaml")
     try:
         with open(路, encoding="utf-8") as f:
@@ -112,12 +89,12 @@ def _在听(端口号):
 
 
 def _入口(平台, uin):
-    """(入口脚本, 工作目录, 参数) —— 跟 协议/启动.sh 同一套映射。"""
-    平 = 规范平台(平台)
-    源码 = os.path.join(协议根, "source", 源码平台(平), "protocol_layer")
+    """(入口脚本, 工作目录, 参数) —— 平台名直接就是 source/ 下的目录名。"""
+    平 = str(平台 or "").strip()
+    源码 = os.path.join(协议根, "source", 平, "protocol_layer")
     if 平 == "QQ":
         return (os.path.join(源码, "protocol_lib", "account_start.py"), 源码, [str(uin)])
-    if 平 in ("哔哩哔哩", "抖音"):
+    if 平 in 层路径.平台们:
         return (os.path.join(源码, "protocol_lib", "protocol_side.py"), 源码,
                 ["--账号", str(uin)])
     raise RuntimeError("不认的平台：%s" % 平台)
@@ -176,7 +153,7 @@ def _等端口(端口号, pid, 超时=8.0):
 
 
 def 启动(平台, uin, 重启=False):
-    平 = 规范平台(平台)
+    平 = str(平台 or "").strip()
     uin = str(uin or "").strip()
     单元 = 单元名(平, uin)
     if not 单元:
@@ -246,7 +223,7 @@ def _扫描入口pid(平, uin):
 
 
 def 停止(平台, uin, 安静=False):
-    平 = 规范平台(平台)
+    平 = str(平台 or "").strip()
     uin = str(uin or "").strip()
     单元 = 单元名(平, uin)
     if not 单元:
@@ -307,14 +284,13 @@ def 停止单元(单元):
         except OSError:
             pass
         return "已停 persona-bridge-panel（PID %d）" % pid
-    # protocol 单元：persona-bridge-qq@uin / bili@uid / dy@uid
+    # protocol 单元：persona-bridge-<单元前缀>@<uin>
     段 = 单元.split("@", 1)
     if len(段) == 2:
         前缀, uin = 段
-        平台 = {"persona-bridge-qq": "QQ", "persona-bridge-bili": "哔哩哔哩",
-                "persona-bridge-dy": "抖音"}.get(前缀)
-        if 平台:
-            return 停止(平台, uin)
+        for 名 in 层路径.平台们:
+            if 层路径.单元前缀(名) == 前缀:
+                return 停止(名, uin)
     return "不认的单元：%s" % 单元
 
 

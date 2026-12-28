@@ -5,11 +5,11 @@
 #   ./start.sh all                 # 起控制台 + 全部平台（QQ / 哔哩哔哩 / 抖音）的所有账号
 #   ./start.sh status              # 看现在跑没跑
 #   ./start.sh 控制台              # 只起连接控制台（:8000）
-#   ./start.sh qq <uin>           # 起指定平台 + 账号
-#   ./start.sh bili <uid>
-#   ./start.sh dy  <uid>
+#   ./start.sh QQ <uin>            # 起指定平台 + 账号
+#   ./start.sh 哔哩哔哩 <uid>
+#   ./start.sh 抖音 <uid>
 #
-# 平台：qq / bili（哔哩哔哩） / dy（抖音）
+# 平台：QQ / 哔哩哔哩 / 抖音（全项目统一中文全称）
 # 账号：QQ 号 / 平台 uid。不传就取 数据/账号/QQ/ 下第一个目录名。
 #
 # 所有路径都从本脚本所在目录推出来，整个目录挪到哪都能用。
@@ -33,24 +33,19 @@ DATA="$HERE/数据"
 LOGDIR="$DATA/日志"
 RUNDIR="$DATA/运行"
 
-# 平台名 -> 规范平台名（也是 数据/账号/ 下的目录名）
-canon_platform() {
-  case "$1" in
-    qq|QQ)               echo "QQ" ;;
-    bili|哔哩|哔哩哔哩)   echo "哔哩哔哩" ;;
-    dy|抖音)             echo "抖音" ;;
-    *) echo "不认识的平台：$1（用 qq / bili / dy）" >&2; exit 2 ;;
-  esac
+# 平台物理标识只认 layer_path 一张表：平台名全项目统一中文全称，
+# 单元前缀由 layer_path 统一声明，脚本不另抄别名映射。
+PLAT_IMPORT='import sys; sys.path.insert(0, "'"$HERE"'/source/OneBot"); import layer_path as L'
+check_platform() {
+  if [ "$(python3 -c "$PLAT_IMPORT; print(1 if sys.argv[1] in L.平台们 else 0)" "$1")" = "1" ]; then
+    echo "$1"
+  else
+    echo "不认识的平台：$1（用 QQ / 哔哩哔哩 / 抖音）" >&2
+    exit 2
+  fi
 }
-
-# 规范平台名 -> pid/日志文件名前缀
 unit_prefix() {
-  case "$1" in
-    QQ)       echo "persona-bridge-qq" ;;
-    哔哩哔哩) echo "persona-bridge-bili" ;;
-    抖音)     echo "persona-bridge-dy" ;;
-    *) echo "不认识的平台：$1" >&2; exit 2 ;;
-  esac
+  python3 -c "$PLAT_IMPORT; print(L.单元前缀(sys.argv[1]))" "$1"
 }
 
 # 从账号信息.yaml 读 端口
@@ -211,16 +206,11 @@ case "$cmd" in
     rc=0
     for plat_dir in "QQ" "哔哩哔哩" "抖音"; do
       [ -d "$DATA/账号/$plat_dir" ] || continue
-      case "$plat_dir" in
-        QQ)       plat_arg="qq" ;;
-        哔哩哔哩) plat_arg="bili" ;;
-        抖音)     plat_arg="dy" ;;
-      esac
       for d in "$DATA/账号/$plat_dir"/*/; do
         [ -d "$d" ] || continue
         [ -f "$d/账号信息.yaml" ] || continue
         acct="$(basename "$d")"
-        "$HERE/start.sh" "$plat_arg" "$acct" || rc=1
+        "$HERE/start.sh" "$plat_dir" "$acct" || rc=1
       done
     done
     exit $rc
@@ -234,12 +224,12 @@ fi
 
 # 参数：./start.sh [平台] [账号]，账号不传 -> 数据/账号/<平台>/ 下第一个目录
 if [ $# -eq 0 ]; then
-  platform="qq"
-  canon="$(canon_platform "$platform")"
+  platform="QQ"
+  canon="$(check_platform "$platform")"
   account="$(first_account "$canon")" || { echo "数据/账号/${canon}/ 下没有目录，没法起" >&2; exit 1; }
 else
   platform="$1"
-  canon="$(canon_platform "$platform")"
+  canon="$(check_platform "$platform")"
   if [ $# -ge 2 ]; then
     account="$2"
   else
@@ -270,14 +260,14 @@ case "$canon" in
     default_port=3000
     ;;
   哔哩哔哩)
-    entry="$HERE/source/bilibili/protocol_layer/protocol_lib/protocol_side.py"
-    workdir="$HERE/source/bilibili/protocol_layer"
+    entry="$HERE/source/哔哩哔哩/protocol_layer/protocol_lib/protocol_side.py"
+    workdir="$HERE/source/哔哩哔哩/protocol_layer"
     args=(--账号 "$account")
     default_port=4000
     ;;
   抖音)
-    entry="$HERE/source/douyin/protocol_layer/protocol_lib/protocol_side.py"
-    workdir="$HERE/source/douyin/protocol_layer"
+    entry="$HERE/source/抖音/protocol_layer/protocol_lib/protocol_side.py"
+    workdir="$HERE/source/抖音/protocol_layer"
     args=(--账号 "$account")
     default_port=5000
     ;;

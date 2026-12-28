@@ -41,5 +41,5 @@ cargo build --release
 ## 端点约定（QQ 动作链，见交接文档「QQ 动作链路」）
 
 - `:3000` — OneBot 动作服务（对外给机器人调）
-- `:3031` — Rust 转发动作 → Python 动作库（B站/douyin `动作worker.py` 也在这套线协议上）
+- `:3031` — Rust 转发动作 → Python 动作库（哔哩哔哩/抖音 `动作worker.py` 也在这套线协议上）
 - `:3020` — Python 调 Rust 协议原语（QQ 用）
