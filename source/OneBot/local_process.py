@@ -28,17 +28,32 @@ import layer_path as 层路径
 协议根 = 层路径.连接根
 运行目录 = os.path.join(协议根, "数据", "运行")
 日志目录 = os.path.join(协议根, "数据", "日志")
-默认端口 = {"QQ": 3000, "bilibili": 4000, "douyin": 5000}
+# 端口起点跟 层路径.端口段表 共用一份，别各抄一张表
+默认端口 = 层路径.端口段表
+
+# 规范平台名 = 前端 / 账号目录 / 单元模板用的中文全称（QQ / 哔哩哔哩 / 抖音）。
+# 别名（含源码目录名 bilibili/douyin）一律归一到全称，别把英文目录名混进单元映射。
+_平台别名 = {
+    "qq": "QQ", "QQ": "QQ",
+    "bili": "哔哩哔哩", "哔哩": "哔哩哔哩",
+    "bilibili": "哔哩哔哩", "哔哩哔哩": "哔哩哔哩",
+    "dy": "抖音", "抖音": "抖音", "douyin": "抖音",
+}
+
+# 规范平台名 -> source/ 下的英文协议层目录名（只有源码路径用英文）
+_源码目录 = {
+    "QQ": "QQ", "哔哩哔哩": "bilibili", "抖音": "douyin",
+}
 
 
 def 规范平台(名):
-    文 = str(名 or "").strip()
-    表 = {
-        "qq": "QQ", "QQ": "QQ",
-        "bili": "bilibili", "哔哩": "bilibili", "bilibili": "bilibili",
-        "dy": "douyin", "douyin": "douyin",
-    }
-    return 表.get(文, 文)
+    return _平台别名.get(str(名 or "").strip(), str(名 or "").strip())
+
+
+def 源码平台(平台):
+    """协议端入口所在的 source/ 目录名。"""
+    平 = 规范平台(平台)
+    return _源码目录.get(平, 平)
 
 
 def 单元名(平台, uin):
@@ -99,10 +114,10 @@ def _在听(端口号):
 def _入口(平台, uin):
     """(入口脚本, 工作目录, 参数) —— 跟 协议/启动.sh 同一套映射。"""
     平 = 规范平台(平台)
-    源码 = os.path.join(协议根, "source", 平, "protocol_layer")
+    源码 = os.path.join(协议根, "source", 源码平台(平), "protocol_layer")
     if 平 == "QQ":
         return (os.path.join(源码, "protocol_lib", "account_start.py"), 源码, [str(uin)])
-    if 平 in ("bilibili", "douyin"):
+    if 平 in ("哔哩哔哩", "抖音"):
         return (os.path.join(源码, "protocol_lib", "protocol_side.py"), 源码,
                 ["--账号", str(uin)])
     raise RuntimeError("不认的平台：%s" % 平台)
@@ -296,8 +311,8 @@ def 停止单元(单元):
     段 = 单元.split("@", 1)
     if len(段) == 2:
         前缀, uin = 段
-        平台 = {"persona-bridge-qq": "QQ", "persona-bridge-bili": "bilibili",
-                "persona-bridge-dy": "douyin"}.get(前缀)
+        平台 = {"persona-bridge-qq": "QQ", "persona-bridge-bili": "哔哩哔哩",
+                "persona-bridge-dy": "抖音"}.get(前缀)
         if 平台:
             return 停止(平台, uin)
     return "不认的单元：%s" % 单元
