@@ -1196,7 +1196,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                 视图 = 补来源(连接视图())
                 for 组 in 视图:
                     组["account"] = [_面板账号配置(条) for 条 in 组.get("account", [])]
-                return self._回(json.dumps({"links": 视图,
+                return self._回(json.dumps({"ok": True, "links": 视图,
                                             "来源们": list(来源表.全部),
                                             "账号根": 层路径.账号根,
                                             "Bot根": 层路径.Bot根},
@@ -1211,6 +1211,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                 清单 = 列清单()
                 最新 = 读控制台配置()
                 return self._回(json.dumps({
+                    "ok": True,
                     "accounts": 清单,
                     "ports": {k: v for k, v in 协议端在听().items() if v},
                     "原因": 空的原因() if not 清单 else "",
@@ -1425,7 +1426,7 @@ def 网页(端口=0, 地址="", 开浏览器=True):
                 try:
                     参 = _json.loads(self.rfile.read(长).decode("utf-8") or "{}")
                     uin = str(参.get("uin") or "")
-                    值 = _账号表单改动(uin, 参.get("config") or {})
+                    值 = _账号表单改动(uin, 参.get("配置") if "配置" in 参 else (参.get("config") or {}))
                     重启 = bool(参.get("重启"))
                 except Exception:  # noqa: BLE001
                     return self._回(_json.dumps({"ok": False, "message": "请求体要 JSON"},

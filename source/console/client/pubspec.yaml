@@ -1,5 +1,5 @@
 name: persona_panel
-description: "连接控制台（persona-bridge 面板）的 Flutter 客户端 | M3E/MD3 谷歌风格"
+description: "连接控制台（Persona-Bridge 面板）的 Flutter 客户端 | M3E/MD3 谷歌风格"
 publish_to: 'none'
 
 version: 1.0.0+1

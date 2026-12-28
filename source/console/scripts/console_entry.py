@@ -52,9 +52,9 @@ Bot根 = os.path.dirname(协议根)
     "机器人": {
         "单元": "persona-machine-web",
         "名字": "机器人控制台",
-        "入口": os.path.join(Bot根, "machine", "source", "console", "server", "service.py"),
-        "config": os.path.join(Bot根, "machine", "source", "console", "console_config.yaml"),
-        "数据": os.path.join(Bot根, "machine", "数据"),
+        "入口": os.path.join(Bot根, "Machine", "source", "console", "server", "service.py"),
+        "config": os.path.join(Bot根, "Machine", "source", "console", "console_config.yaml"),
+        "数据": os.path.join(Bot根, "Machine", "数据"),
         "默认端口": 8100,
     },
 }

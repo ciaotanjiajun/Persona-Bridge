@@ -717,7 +717,7 @@ class _AccountsPageState extends State<AccountsPage> {
   }
 
   Future<void> _cleanChannels() async {
-    final r = await PanelApi.post('/api/clean-channels', {});
+    final r = await PanelApi.post('/api/proc', {'动作': '清残留'});
     out.value = '清残留通道：${r['输出'] ?? r['message'] ?? ''}';
   }
 }

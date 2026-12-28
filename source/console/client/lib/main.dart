@@ -1,4 +1,4 @@
-/// 连接控制台（persona-bridge 控制台）| Flutter 客户端入口
+/// 连接控制台（Persona-Bridge 控制台）| Flutter 客户端入口
 ///
 /// 老控制台（前端/index.html）的接班人。职责一样：协议端还没起来的时候也要能用 ——
 /// 自己占一个本地端口，管 QQ/B站/抖音 的号、注入、日志、参数。
@@ -543,19 +543,15 @@ class _TopBarState extends State<TopBar> {
     final a = await PanelApi.accounts();
     if (!mounted) return;
     final list = <Map<String, dynamic>>[];
-    final groups = a['组们'] ?? a['组'] ?? [];
-    if (groups is List) {
-      for (final g in groups) {
-        if (g is! Map) continue;
-        for (final x in (g['账号'] ?? const []) as List) {
-          if (x is! Map) continue;
-          list.add({
-            '平台': g['平台'] ?? '',
-            '号': x['账号'] ?? '',
-            '端口': x['端口'] ?? '',
-          });
-        }
-      }
+    final ports = a['ports'];
+    for (final x in (a['accounts'] as List? ?? const [])) {
+      if (x is! Map) continue;
+      final uin = (x['账号'] ?? '').toString();
+      list.add({
+        '平台': x['平台'] ?? '',
+        '号': uin,
+        '端口': (ports is Map ? ports[uin] : null) ?? '',
+      });
     }
     final v = await PanelApi.visit();
     final b = await PanelApi.build();

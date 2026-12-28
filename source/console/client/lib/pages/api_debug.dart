@@ -15,12 +15,14 @@ class DebugPage extends StatefulWidget {
 }
 
 class _DebugPageState extends State<DebugPage> {
+  final _uin = TextEditingController();
   final _cmd = TextEditingController();
   final _sub = TextEditingController(text: '0');
   final _body = TextEditingController();
 
   @override
   void dispose() {
+    _uin.dispose();
     _cmd.dispose();
     _sub.dispose();
     _body.dispose();
@@ -42,6 +44,15 @@ class _DebugPageState extends State<DebugPage> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                SizedBox(
+                  width: 180,
+                  child: TextField(
+                    controller: _uin,
+                    decoration: const InputDecoration(
+                      hintText: '账号 uin',
+                    ),
+                  ),
+                ),
                 SizedBox(
                   width: 320,
                   child: TextField(
@@ -87,11 +98,12 @@ class _DebugPageState extends State<DebugPage> {
   }
 
   Future<void> _send() async {
-    final r = await PanelApi.post('/api/debug-send', {
+    final r = await PanelApi.post('/api/debug/send', {
+      'uin': _uin.text.trim(),
       'cmd': _cmd.text.trim(),
       'sub': _sub.text.trim(),
       'body': _body.text.trim(),
     });
-    out.value = '发送：${r['输出'] ?? r['message'] ?? ''}';
+    out.value = '发送：${r['输出'] ?? r['message'] ?? r['status'] ?? ''}';
   }
 }
