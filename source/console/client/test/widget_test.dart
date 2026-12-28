@@ -47,7 +47,7 @@ void main() {
     }
   });
 
-  testWidgets('官方组件替换：Card / Chip / ChoiceChip / ListTile / Divider',
+  testWidgets('官方组件替换：Card / Pill / ListTile / Divider',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(brightness: Brightness.light),
@@ -73,8 +73,7 @@ void main() {
     ));
 
     expect(find.byType(Card), findsNWidgets(2));
-    expect(find.byType(Chip), findsWidgets);
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.byType(Pill), findsNWidgets(4));
     expect(find.byType(ListTile), findsWidgets);
     expect(find.byType(Divider), findsWidgets);
     expect(tester.takeException(), isNull);

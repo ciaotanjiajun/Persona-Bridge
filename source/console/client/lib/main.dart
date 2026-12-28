@@ -584,23 +584,13 @@ class _TopBarState extends State<TopBar> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
-                  Chip(
-                    label: Tooltip(
+                  Pill(
+                    background: s.surfaceContainerHigh,
+                    child: Tooltip(
                       message: _build.isEmpty ? '构建号读不到' : '构建 $_build',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_visit.isEmpty ? '本机' : _visit,
-                              overflow: TextOverflow.visible,
-                              style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
-                        ],
-                      ),
+                      child: Text(_visit.isEmpty ? '本机' : _visit,
+                          style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
                     ),
-                    backgroundColor: s.surfaceContainerHigh,
-                    side: BorderSide.none,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -631,8 +621,10 @@ class _TopBarState extends State<TopBar> {
 
   Widget _chip(String platform, String uin, String port) {
     final s = Theme.of(context).colorScheme;
-    return Chip(
-      label: Row(
+    return Pill(
+      background: s.primaryContainer.withValues(alpha: 0.55),
+      padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
@@ -642,7 +634,6 @@ class _TopBarState extends State<TopBar> {
           ),
           const SizedBox(width: 6),
           Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
-              overflow: TextOverflow.visible,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -650,11 +641,6 @@ class _TopBarState extends State<TopBar> {
                   fontFeatures: const [FontFeature.tabularFigures()])),
         ],
       ),
-      backgroundColor: s.primaryContainer.withValues(alpha: 0.55),
-      side: BorderSide.none,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
-      labelPadding: const EdgeInsets.only(left: 4, right: 8),
     );
   }
 }
@@ -746,23 +732,23 @@ class _LookDialogState extends State<LookDialog> {
                 runSpacing: 8,
                 children: [
                   for (final (name, hex) in presets)
-                    ActionChip(
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(name,
-                              overflow: TextOverflow.visible,
-                              style: const TextStyle(fontSize: 13)),
-                        ],
-                      ),
-                      avatar: CircleAvatar(
-                          backgroundColor:
-                              Color(0xFF000000 | int.parse(hex, radix: 16)),
-                          radius: 7),
-                      onPressed: () {
+                    Pill(
+                      padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+                      onTap: () {
                         look.setSeed(hex);
                         setState(() {});
                       },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircleAvatar(
+                              backgroundColor:
+                                  Color(0xFF000000 | int.parse(hex, radix: 16)),
+                              radius: 7),
+                          const SizedBox(width: 8),
+                          Text(name, style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
                     ),
                 ],
               ),

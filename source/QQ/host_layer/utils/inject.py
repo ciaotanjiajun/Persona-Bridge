@@ -2136,7 +2136,7 @@ def 进程动作(动作, 参):
     pid = str(参.get("pid") or "")
     if 参.get("service"):
         return 服务动作(参.get("service"), 动作)
-    if 动作 in ("start", "停止", "重启"):
+    if 动作 in ("start", "启动", "停止", "重启"):
         if 动作 == "停止":
             return 停协议端(uin)
         值 = 账号项(uin)[1] or {}

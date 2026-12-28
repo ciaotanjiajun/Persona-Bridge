@@ -460,38 +460,38 @@ class _AccountsPageState extends State<AccountsPage> {
     final on = live['自动注入'] == true;
     final paused = live['自动注入暂停'] == true;
     if (on && paused) {
-      return ActionChip(
-        avatar: const Icon(Icons.pause_circle_outline, size: 16),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: const [
-            Text('自动注入 已暂停',
-                overflow: TextOverflow.visible,
-),
-          ],
-        ),
-        onPressed: () async {
+      return Pill(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        onTap: () async {
           final r = await PanelApi.resumeAuto(live['pid'], u);
           out.value = '恢复自动 $u：${r['输出'] ?? r['message'] ?? ''}';
           _pull();
         },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.pause_circle_outline, size: 16),
+            SizedBox(width: 8),
+            Text('自动注入 已暂停', style: TextStyle(fontSize: 13)),
+          ],
+        ),
       );
     }
-    return ActionChip(
-      avatar: Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('自动注入 ${on ? '开' : '关'}',
-              overflow: TextOverflow.visible,
-),
-        ],
-      ),
-      onPressed: () async {
+    return Pill(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      onTap: () async {
         final r = await PanelApi.autoInject(u, !on);
         out.value = '自动注入 $u：${r['输出'] ?? r['message'] ?? ''}';
         _pull();
       },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
+          const SizedBox(width: 8),
+          Text('自动注入 ${on ? '开' : '关'}', style: const TextStyle(fontSize: 13)),
+        ],
+      ),
     );
   }
 
@@ -499,21 +499,21 @@ class _AccountsPageState extends State<AccountsPage> {
   Widget _autoStartChip(String platform, String uin) {
     final list = ((_procs?['自启名单'] ?? const []) as List);
     final on = list.any((x) => x is List && x.length >= 2 && x[0] == platform && '${x[1]}' == uin);
-    return ActionChip(
-      avatar: Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('自启 ${on ? '开' : '关'}',
-              overflow: TextOverflow.visible,
-),
-        ],
-      ),
-      onPressed: () async {
+    return Pill(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      onTap: () async {
         final r = await PanelApi.autoStart(platform, uin, !on);
         out.value = '自启 $uin：${r['输出'] ?? r['message'] ?? ''}';
         _pull();
       },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
+          const SizedBox(width: 8),
+          Text('自启 ${on ? '开' : '关'}', style: const TextStyle(fontSize: 13)),
+        ],
+      ),
     );
   }
 
