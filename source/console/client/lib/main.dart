@@ -584,17 +584,17 @@ class _TopBarState extends State<TopBar> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: s.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Tooltip(
+                  Chip(
+                    label: Tooltip(
                       message: _build.isEmpty ? '构建号读不到' : '构建 $_build',
                       child: Text(_visit.isEmpty ? '本机' : _visit,
                           style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
                     ),
+                    backgroundColor: s.surfaceContainerHigh,
+                    side: BorderSide.none,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -625,29 +625,24 @@ class _TopBarState extends State<TopBar> {
 
   Widget _chip(String platform, String uin, String port) {
     final s = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: s.primaryContainer.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(999),
+    return Chip(
+      avatar: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: s.primary, shape: BoxShape.circle),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: s.primary, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: s.onPrimaryContainer,
-                  fontFeatures: const [FontFeature.tabularFigures()])),
-        ],
-      ),
+      avatarBoxConstraints: const BoxConstraints.tightFor(width: 8, height: 8),
+      label: Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
+          style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: s.onPrimaryContainer,
+              fontFeatures: const [FontFeature.tabularFigures()])),
+      backgroundColor: s.primaryContainer.withValues(alpha: 0.55),
+      side: BorderSide.none,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      labelPadding: const EdgeInsets.only(left: 4, right: 8),
     );
   }
 }
