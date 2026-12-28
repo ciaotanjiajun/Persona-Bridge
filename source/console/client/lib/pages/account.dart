@@ -642,6 +642,10 @@ class _AccountsPageState extends State<AccountsPage> {
     }
     final credentialState =
         (current['凭据状态'] as Map?)?.cast<String, dynamic>() ?? {};
+    // 后端只给掩码不给真值：已配置的凭据框里预填掩码并按密码点遮住，眼睛只解开到掩码
+    final credentialMask =
+        (current['凭据掩码'] as Map?)?.cast<String, dynamic>() ?? {};
+    final secretVisible = <String>{};
     final fields = <String>[
       '端口', '投递', '来源',
       if (platform == '哔哩哔哩') ...['轮询秒', '自动已读', 'SESSDATA', 'bili_jct'],
@@ -653,7 +657,7 @@ class _AccountsPageState extends State<AccountsPage> {
     for (final key in fields) {
       final secret = secrets.contains(key);
       ctrls[key] = TextEditingController(
-          text: secret ? '' : '${current[key] ?? ''}');
+          text: secret ? '${credentialMask[key] ?? ''}' : '${current[key] ?? ''}');
     }
     var restart = true;
     final ok = await showDialog<bool>(
@@ -669,27 +673,47 @@ class _AccountsPageState extends State<AccountsPage> {
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text('平台 $platform；密钥留空＝不改',
+                    child: Text('平台 $platform',
                         style: TextStyle(
                             color: Theme.of(c).colorScheme.onSurfaceVariant)),
                   ),
                   const SizedBox(height: 12),
                   for (final key in fields) ...[
-                    TextField(
-                      controller: ctrls[key],
-                      keyboardType: const {'端口', '轮询秒', '发送超时秒'}
-                              .contains(key)
-                          ? TextInputType.number
-                          : TextInputType.text,
-                      decoration: InputDecoration(
-                        labelText: key,
-                        hintText: secrets.contains(key)
-                            ? ((credentialState[key] == true)
-                                ? '已配置，留空＝不改'
-                                : '未配置')
-                            : null,
-                      ),
-                    ),
+                    Builder(builder: (_) {
+                      final secret = secrets.contains(key);
+                      final visible = secretVisible.contains(key);
+                      return TextField(
+                        controller: ctrls[key],
+                        keyboardType: const {'端口', '轮询秒', '发送超时秒'}
+                                .contains(key)
+                            ? TextInputType.number
+                            : TextInputType.text,
+                        obscureText: secret && !visible,
+                        enableSuggestions: !secret,
+                        autocorrect: !secret,
+                        decoration: InputDecoration(
+                          labelText: key,
+                          hintText: secret && credentialState[key] != true ? '未配置' : null,
+                          suffixIcon: secret
+                              ? IconButton(
+                                  tooltip: visible ? '隐藏' : '显示',
+                                  icon: Icon(
+                                      visible
+                                          ? Icons.visibility_rounded
+                                          : Icons.visibility_off_rounded,
+                                      size: 20),
+                                  onPressed: () => setDialogState(() {
+                                    if (visible) {
+                                      secretVisible.remove(key);
+                                    } else {
+                                      secretVisible.add(key);
+                                    }
+                                  }),
+                                )
+                              : null,
+                        ),
+                      );
+                    }),
                     const SizedBox(height: 10),
                   ],
                   CheckboxListTile(
@@ -716,7 +740,10 @@ class _AccountsPageState extends State<AccountsPage> {
         final value = ctrls[key]!.text.trim();
         final old = '${current[key] ?? ''}';
         if (secretKeys.contains(key)) {
-          if (value.isNotEmpty) changed[key] = value;
+          // 留空或还是后端掩码都算没改；敲了新值才算改动
+          if (value.isNotEmpty && value != '${credentialMask[key] ?? ''}') {
+            changed[key] = value;
+          }
         } else if (value != old) {
           changed[key] = value;
         }
