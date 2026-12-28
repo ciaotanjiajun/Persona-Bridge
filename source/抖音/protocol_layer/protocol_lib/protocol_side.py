@@ -65,8 +65,8 @@ for _p2 in (ONEBOT, 本层):
         sys.path.insert(0, _p2)
 
 import layer_path as 层路径  # noqa: E402
-协议层 = 层路径.协议层根("douyin")
-平台根 = 层路径.平台根("douyin")
+协议层 = 层路径.协议层根("抖音")
+平台根 = 层路径.平台根("抖音")
 连接根 = 层路径.连接根
 mjs层 = os.path.join(协议层, "browser")                          # …/连接/抖音/协议层/浏览器
 import log_control as 日志控制  # noqa: E402

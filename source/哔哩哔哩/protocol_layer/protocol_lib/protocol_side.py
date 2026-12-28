@@ -54,8 +54,8 @@ for _p2 in (ONEBOT, os.path.dirname(本层)):
         sys.path.insert(0, _p2)
 
 import layer_path as 层路径  # noqa: E402
-协议层 = 层路径.协议层根("bilibili")
-平台根 = 层路径.平台根("bilibili")
+协议层 = 层路径.协议层根("哔哩哔哩")
+平台根 = 层路径.平台根("哔哩哔哩")
 连接根 = 层路径.连接根
 import log_control as 日志控制  # noqa: E402
 import signature as 签名  # noqa: E402
