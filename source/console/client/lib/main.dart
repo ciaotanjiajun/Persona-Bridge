@@ -587,8 +587,16 @@ class _TopBarState extends State<TopBar> {
                   Chip(
                     label: Tooltip(
                       message: _build.isEmpty ? '构建号读不到' : '构建 $_build',
-                      child: Text(_visit.isEmpty ? '本机' : _visit,
-                          style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_visit.isEmpty ? '本机' : _visit,
+                              overflow: TextOverflow.visible,
+                              softWrap: false,
+                              maxLines: 1,
+                              style: TextStyle(fontSize: 13, color: s.onSurfaceVariant)),
+                        ],
+                      ),
                     ),
                     backgroundColor: s.surfaceContainerHigh,
                     side: BorderSide.none,
@@ -626,18 +634,26 @@ class _TopBarState extends State<TopBar> {
   Widget _chip(String platform, String uin, String port) {
     final s = Theme.of(context).colorScheme;
     return Chip(
-      avatar: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: s.primary, shape: BoxShape.circle),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: s.primary, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
+              overflow: TextOverflow.visible,
+              softWrap: false,
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: s.onPrimaryContainer,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
+        ],
       ),
-      avatarBoxConstraints: const BoxConstraints.tightFor(width: 8, height: 8),
-      label: Text('$platform · $uin${port.isNotEmpty ? ' | $port' : ''}',
-          style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: s.onPrimaryContainer,
-              fontFeatures: const [FontFeature.tabularFigures()])),
       backgroundColor: s.primaryContainer.withValues(alpha: 0.55),
       side: BorderSide.none,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -735,7 +751,16 @@ class _LookDialogState extends State<LookDialog> {
                 children: [
                   for (final (name, hex) in presets)
                     ActionChip(
-                      label: Text(name, style: const TextStyle(fontSize: 13)),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(name,
+                              overflow: TextOverflow.visible,
+                              softWrap: false,
+                              maxLines: 1,
+                              style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
                       avatar: CircleAvatar(
                           backgroundColor:
                               Color(0xFF000000 | int.parse(hex, radix: 16)),

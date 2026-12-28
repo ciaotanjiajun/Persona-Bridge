@@ -462,7 +462,15 @@ class _AccountsPageState extends State<AccountsPage> {
     if (on && paused) {
       return ActionChip(
         avatar: const Icon(Icons.pause_circle_outline, size: 16),
-        label: const Text('自动注入 已暂停'),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Text('自动注入 已暂停',
+                overflow: TextOverflow.visible,
+                softWrap: false,
+                maxLines: 1),
+          ],
+        ),
         onPressed: () async {
           final r = await PanelApi.resumeAuto(live['pid'], u);
           out.value = '恢复自动 $u：${r['输出'] ?? r['message'] ?? ''}';
@@ -472,7 +480,15 @@ class _AccountsPageState extends State<AccountsPage> {
     }
     return ActionChip(
       avatar: Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
-      label: Text('自动注入 ${on ? '开' : '关'}'),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('自动注入 ${on ? '开' : '关'}',
+              overflow: TextOverflow.visible,
+              softWrap: false,
+              maxLines: 1),
+        ],
+      ),
       onPressed: () async {
         final r = await PanelApi.autoInject(u, !on);
         out.value = '自动注入 $u：${r['输出'] ?? r['message'] ?? ''}';
@@ -487,7 +503,15 @@ class _AccountsPageState extends State<AccountsPage> {
     final on = list.any((x) => x is List && x.length >= 2 && x[0] == platform && '${x[1]}' == uin);
     return ActionChip(
       avatar: Icon(on ? Icons.check_circle_outline : Icons.remove_circle_outline, size: 16),
-      label: Text('自启 ${on ? '开' : '关'}'),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('自启 ${on ? '开' : '关'}',
+              overflow: TextOverflow.visible,
+              softWrap: false,
+              maxLines: 1),
+        ],
+      ),
       onPressed: () async {
         final r = await PanelApi.autoStart(platform, uin, !on);
         out.value = '自启 $uin：${r['输出'] ?? r['message'] ?? ''}';
