@@ -323,18 +323,24 @@ class _ShellState extends State<Shell> {
               children: [
                 TopBar(look: widget.look),
                 Expanded(
-                  // 正文区铺满侧栏右侧全部宽度，与顶栏左右对齐，只留各页自身的
-                  // 16 内边距 —— 不再居中限宽，避免宽屏两侧出现大块留白。
+                  // 正文居中限宽 1280：跟机器控制台(:8100)同一套 —— 窄窗口照常铺满，
+                  // 宽屏两侧留适度边距（约 175），既不似 960 留白过大，也不像全铺满拉散卡片。
                   // 不要包 AnimatedSwitcher/KeyedSubtree(ValueKey(_i))：切页换 key 会把
                   // 整棵 IndexedStack 重建，保活和懒加载都白做，还会每切一次重发一轮请求。
-                  child: SizedBox.expand(
-                    // IndexedStack 保活已访问过的页面：切换时旧页 State 不销毁，
-                    // 切回来数据还在、不转圈；没访问过的页先占位，不提前发请求。
-                    child: IndexedStack(
-                      index: _i,
-                      children: [
-                        for (final w in _alive) w ?? const SizedBox.shrink()
-                      ],
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1280),
+                      child: SizedBox.expand(
+                        // IndexedStack 保活已访问过的页面：切换时旧页 State 不销毁，
+                        // 切回来数据还在、不转圈；没访问过的页先占位，不提前发请求。
+                        child: IndexedStack(
+                          index: _i,
+                          children: [
+                            for (final w in _alive) w ?? const SizedBox.shrink()
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
