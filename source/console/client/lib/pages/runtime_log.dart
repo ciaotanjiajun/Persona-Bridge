@@ -101,9 +101,8 @@ class _LogsPageState extends State<LogsPage> {
         ]),
         const SizedBox(height: 14),
         // 筛选行序照老前端 page-log：平台 → 来源 → 条数，一组一行定高 44、
-        // 挤了横向滚不换行。用 Choice（原生 FilterChip）而不是 Seg：
-        // SegmentedButton 是一整条外框胶囊，选中段的直角会被外框圆角切成
-        // 「方框」—— 机器端(:8100) 早改成一颗颗独立胶囊，这里跟它统一。
+        // 挤了横向滚不换行。用 Choice（官方 ChoiceChip）而不是 SegmentedButton：
+        // SegmentedButton 会把选中段切成无圆角方块，改用官方胶囊芯片。
         // 平台筛选组始终显示；只有「协议端」来源能按平台筛（别的来源是全局日志、
         // 筛不了平台），非协议端时整组置灰禁用，不再整行闪没。
         Opacity(

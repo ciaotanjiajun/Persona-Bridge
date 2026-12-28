@@ -11,7 +11,6 @@ import 'package:persona_panel/widgets.dart';
 void main() {
   test('MD3 主题能建出来', () {
     final theme = buildTheme(brightness: Brightness.light);
-    // 卡片 20 / 对话框 28 / 字重只 400+500，见 主题.dart
     expect(theme.cardTheme.shape, isNotNull);
     expect(theme.dialogTheme.shape, isNotNull);
   });
@@ -47,7 +46,7 @@ void main() {
     }
   });
 
-  testWidgets('官方组件替换：Card / Pill / ListTile / Divider',
+  testWidgets('官方组件替换：Card / ChoiceChip / Pill / ListTile / Divider',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(brightness: Brightness.light),
@@ -73,33 +72,88 @@ void main() {
     ));
 
     expect(find.byType(Card), findsNWidgets(2));
-    expect(find.byType(Pill), findsNWidgets(4));
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.byType(SegmentedButton<String>), findsNothing);
+    expect(find.byType(Pill), findsWidgets);
     expect(find.byType(ListTile), findsWidgets);
     expect(find.byType(Divider), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Seg 走官方 SegmentedButton，且拦掉空集合回调', (tester) async {
-    var called = 0;
+  testWidgets('Seg 使用官方 ChoiceChip 胶囊并保持单选回调', (tester) async {
+    final calls = <Set<String>>[];
+    Widget build(String sel) => MaterialApp(
+          theme: buildTheme(brightness: Brightness.light),
+          home: Scaffold(
+            body: Seg<String>(
+              segments: const [
+                ButtonSegment(value: '全部', label: Text('全部')),
+                ButtonSegment(value: 'QQ', label: Text('QQ')),
+              ],
+              selected: {sel},
+              onSelectionChanged: calls.add,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(build('全部'));
+    expect(find.byType(SegmentedButton<String>), findsNothing);
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    final chip = tester.widget<ChoiceChip>(
+      find.ancestor(of: find.text('QQ'), matching: find.byType(ChoiceChip)).first,
+    );
+    expect(chip.shape, isA<StadiumBorder>());
+    expect(chip.showCheckmark, isFalse);
+
+    final w0 = tester.getSize(find.byType(Wrap)).width;
+    await tester.pumpWidget(build('QQ'));
+    expect(tester.getSize(find.byType(Wrap)).width, w0);
+    await tester.tap(find.text('全部'));
+    expect(calls, [
+      {'全部'}
+    ]);
+    await tester.tap(find.text('QQ'));
+    expect(calls, [
+      {'全部'},
+      {'QQ'}
+    ]);
+  });
+
+  testWidgets('InstantSelectField 弹层直接打开并回传选择', (tester) async {
+    final picked = <String?>[];
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(brightness: Brightness.light),
       home: Scaffold(
-        body: Seg<String>(
-          segments: const [
-            ButtonSegment(value: 'A', label: Text('A')),
-            ButtonSegment(value: 'B', label: Text('B')),
-          ],
-          selected: const {'A'},
-          onSelectionChanged: (_) => called++,
+        body: Center(
+          child: SizedBox(
+            width: 300,
+            child: InstantSelectField<String>(
+              value: 'a',
+              labelText: '模型',
+              options: const [
+                SelectOption(value: 'a', label: 'A'),
+                SelectOption(value: 'b', label: 'B'),
+              ],
+              onChanged: picked.add,
+            ),
+          ),
         ),
       ),
     ));
 
-    expect(find.byType(SegmentedButton<String>), findsOneWidget);
+    final button = tester.widget<PopupMenuButton<String>>(
+      find.byType(PopupMenuButton<String>),
+    );
+    expect(button.popUpAnimationStyle?.duration, Duration.zero);
+    expect(button.popUpAnimationStyle?.reverseDuration, Duration.zero);
+    expect(button.position, PopupMenuPosition.under);
+
     await tester.tap(find.text('A'));
-    expect(called, 0);
+    await tester.pumpAndSettle();
+    expect(find.text('B'), findsOneWidget);
     await tester.tap(find.text('B'));
-    expect(called, 1);
+    await tester.pumpAndSettle();
+    expect(picked, ['b']);
   });
 
   testWidgets('窄屏 320dp 浅/深色 + 1.3 倍字体无 overflow', (tester) async {
@@ -128,14 +182,20 @@ void main() {
                       Choice('哔哩哔哩', selected: false, onTap: () {}),
                       Choice('抖音', selected: false, onTap: () {}),
                     ]),
-                    Seg<String>(
-                      segments: const [
-                        ButtonSegment(value: '实时', label: Text('实时')),
-                        ButtonSegment(value: '暂停', label: Text('暂停')),
-                      ],
-                      selected: const {'实时'},
-                      onSelectionChanged: (_) {},
-                    ),
+                    PageHeader(title: '运行日志', actions: [
+                      Seg<bool>(
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('手动')),
+                          ButtonSegment(value: true, label: Text('自动')),
+                        ],
+                        selected: const {false},
+                        onSelectionChanged: (_) {},
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonal(onPressed: () {}, child: const Text('刷新')),
+                      const SizedBox(width: 4),
+                      TextButton(onPressed: () {}, child: const Text('清屏')),
+                    ]),
                     EventRow('12:00', 'info', '启动完成'),
                   ],
                 ),
