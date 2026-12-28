@@ -32,6 +32,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -77,7 +78,24 @@ def _玲珑的浏览器():
 
 
 def 候选们():
-    """系统里所有「能当浏览器用」的可执行文件，按优先级排（照 找浏览器.mjs）。"""
+    """系统里所有「能当浏览器用」的可执行文件，按平台给候选（照 找浏览器.mjs）。"""
+    if os.name == "nt":
+        return [
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                         "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES(x86)", r"C:\Program Files (x86)"),
+                         "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                         "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+                         "Microsoft", "Edge", "Application", "msedge.exe"),
+        ]
+    if sys.platform == "darwin":
+        return [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
     return _玲珑的浏览器() + [
         "/opt/apps/org.deepin.browser/files/share/browser/browser",
         "/usr/bin/deepin-browser",
@@ -109,6 +127,11 @@ def 找浏览器():
                 return 路, "系统浏览器"
         except OSError:
             continue
+    # PATH 上现成的浏览器（Win/macOS/Linux 通用兜底）
+    for 名 in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"):
+        找到 = shutil.which(名)
+        if 找到:
+            return 找到, "PATH 上的浏览器"
     return "", "没找到系统浏览器"
 
 
@@ -170,9 +193,11 @@ class 浏览器:
         self.浏览器路径 = 路径
         self.浏览器说明 = 说明
         self._日志 = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
+        环境 = dict(os.environ)
+        if os.name == "posix" and "DISPLAY" not in 环境 and sys.platform != "darwin":
+            环境["DISPLAY"] = ":0"   # Linux X11 显示；Win/macOS 不设
         self._进程 = subprocess.Popen(
-            参, stdout=self._日志, stderr=subprocess.STDOUT,
-            env=dict(os.environ, DISPLAY=os.environ.get("DISPLAY") or ":0"))
+            参, stdout=self._日志, stderr=subprocess.STDOUT, env=环境)
         self._等就绪(超时)
         # 连页面 WebSocket
         页面 = self._页面们()

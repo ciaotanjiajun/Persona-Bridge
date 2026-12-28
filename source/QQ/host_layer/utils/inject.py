@@ -49,6 +49,8 @@ sys.path.insert(0, os.path.join(ROOT, "protocol_layer"))  # 接口/ 编解码/ �
 import log_control as 日志控制  # noqa: E402
 import layer_path as 层路径  # noqa: E402
 import local_process as 本地进程  # noqa: E402
+import target as 目标契约  # noqa: E402
+import host_backend as 宿主后端  # noqa: E402
 
 
 # 账号在 数据/账号/<平台>/<账号>/ —— 平铺，一个号一个目录。
@@ -70,7 +72,11 @@ def _账号目录(uin, 新建=False, 平台=""):
     return 目
 SO = 层路径.载荷so
 INJECTOR = 层路径.注入器
-RUNTIME_BASE = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+# 运行时目录只在 Linux 有 /run/user/<uid>；Win/mac 用临时目录下按目标隔离的目录，
+# 避免模块导入期就因 os.getuid 不存在而崩（跨平台第一步）。
+RUNTIME_BASE = (os.environ.get("XDG_RUNTIME_DIR")
+                or ("/run/user/%d" % os.getuid() if hasattr(os, "getuid")
+                    else os.path.join(tempfile.gettempdir(), "persona-bridge-runtime")))
 QQ口令 = b"BD156D6710D54D8782F4"      # login.db 的固定口令(QQ 自己写死的)
 
 
@@ -146,7 +152,13 @@ def 账号目录名(uid):
 
 # ---------------------------------------------------------------- 进程
 def 主进程们():
-    """映射了 wrapper.node 的进程＝QQ 客户端本身(Electron helper 没有它)。"""
+    """映射了 wrapper.node 的进程＝QQ 客户端本身(Electron helper 没有它)。
+
+    Linux 走下面的 /proc 认号；Windows 交宿主后端（QQ.exe + 命名管道），
+    macOS 没有载荷，返回空表（上层读 宿主后端.支持说明() 给出准确原因）。
+    """
+    if 目标契约.系统() != "linux":
+        return 宿主后端.进程们()
     出 = []
     for 名 in sorted(os.listdir("/proc"), key=lambda x: (len(x), x)):
         if not 名.isdigit():
@@ -484,6 +496,13 @@ def _提权放开ptrace():
 
 
 def 注入(pid, 运行时, 提权=False):
+    # 平台分派：Linux 走下面既有的 /proc + ptrace；Windows 走宿主后端
+    # （injector_windows.py + 命名管道）；macOS 明确报不支持。
+    if 目标契约.系统() != "linux":
+        说明 = 目标契约.不支持说明()
+        if 说明:
+            raise RuntimeError(说明)
+        return 宿主后端.注入(pid, 提权=提权)
     # 入口只能被"第一个"镜像挂钩：已经注入过的进程里再注一份，新镜像序言校验不过、
     # 挂不上钩子，看起来"注入成功"其实跑的还是旧代码。宁可拒绝也不要骗自己。
     # 只挡「真正还在跑」的那一份：上一份已经停过（socket 没了）却因为文件被覆盖

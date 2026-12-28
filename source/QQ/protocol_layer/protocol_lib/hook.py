@@ -16,9 +16,9 @@ import sys
 import threading
 import time
 
-from frame_session import 帧会话, 帧, OP_发请求, 找载荷pid
+from frame_session import 帧会话, 帧, OP_发请求, 找载荷pid, 目标契约
 
-_是Windows = (sys.platform == "win32")
+_是Windows = (目标契约.系统() == "win32")
 
 
 class 钩子:

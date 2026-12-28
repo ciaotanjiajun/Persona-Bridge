@@ -45,10 +45,29 @@ def _日志路径(单元):
     return os.path.join(日志目录, 单元 + ".log")
 
 
+# 平台判定只在这一处，其余函数按它分支（Linux 保持 /proc 认号零回退）
+_是Linux = (层路径.目标契约.系统() == "linux")
+_是Windows = (层路径.目标契约.系统() == "win32")
+_强杀信号 = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
 def 活(pid):
     try:
-        return int(pid) > 0 and os.path.isdir("/proc/%d" % int(pid))
+        pid = int(pid)
     except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if _是Linux:
+        return os.path.isdir("/proc/%d" % pid)
+    # Win/macOS 没有 /proc：os.kill(pid, 0) 只探存在、不发信号
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        # Windows 上进程存在但权限不足会抛 PermissionError，仍算活着
+        return _是Windows
+    except OSError:
         return False
 
 
@@ -174,12 +193,18 @@ def 启动(平台, uin, 重启=False):
     日志路 = _日志路径(单元)
     环境 = dict(os.environ)
     环境["PYTHONUNBUFFERED"] = "1"
+    # 脱离会话：Linux 用 start_new_session；Windows 用 DETACHED_PROCESS +
+    # CREATE_NEW_PROCESS_GROUP（start_new_session/close_fds 在 Windows Popen 不支持）
+    启动参数 = dict(cwd=工作目录, stdin=subprocess.DEVNULL,
+                 stdout=日志, stderr=subprocess.STDOUT, env=环境)
+    if _是Windows:
+        启动参数["creationflags"] = (subprocess.DETACHED_PROCESS
+                                     | subprocess.CREATE_NEW_PROCESS_GROUP)
+    elif _是Linux:
+        启动参数["start_new_session"] = True
+        启动参数["close_fds"] = True
     with open(日志路, "ab") as 日志:
-        进程 = subprocess.Popen(
-            [sys.executable, 入口, *参数],
-            cwd=工作目录, stdin=subprocess.DEVNULL, stdout=日志, stderr=subprocess.STDOUT,
-            start_new_session=True, close_fds=True, env=环境,
-        )
+        进程 = subprocess.Popen([sys.executable, 入口, *参数], **启动参数)
     try:
         with open(_pid路径(单元), "w", encoding="utf-8") as f:
             f.write(str(进程.pid))
@@ -199,6 +224,8 @@ def 启动(平台, uin, 重启=False):
 
 
 def _进程命令行(进程号):
+    if not _是Linux:
+        return []
     try:
         with open("/proc/%d/cmdline" % 进程号, "rb") as f:
             return [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
@@ -212,6 +239,8 @@ def _扫描入口pid(平, uin):
     不比对完整入口路径：源码目录一旦改名（bilibili -> 哔哩哔哩），旧进程 cmdline
     里还是旧路径，按完整路径就扫不到，旧进程继续占着端口，新进程 bind 失败。
     """
+    if not _是Linux:
+        return []          # Win/macOS 靠 pid 文件认进程，没有 /proc 可扫
     命中 = []
     参数末尾 = str(uin)
     脚本 = ("protocol_side.py", "account_start.py")
@@ -230,6 +259,8 @@ def _占端口pid(端口号):
 
     只认命令行里带协议端脚本名的进程，避免误杀同端口上的其它服务。
     """
+    if not _是Linux:
+        return []          # socket inode 反查是 Linux /proc 专属
     try:
         port = int(端口号)
     except (TypeError, ValueError):
@@ -303,7 +334,7 @@ def 停止(平台, uin, 安静=False):
     for 号 in 候选:
         if 活(号):
             try:
-                os.kill(号, signal.SIGKILL)
+                os.kill(号, _强杀信号)
             except OSError:
                 pass
     try:
@@ -331,7 +362,7 @@ def 停止单元(单元):
             time.sleep(0.2)
         if 活(pid):
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, _强杀信号)
             except OSError:
                 pass
         try:

@@ -31,10 +31,20 @@ import sys
 import threading
 import time
 
-MAGIC = 0x31504851
-帧头长 = 40
+# 目标与通道契约统一由 OneBot/target.py 给出（载荷层/上层共用同一份事实源）。
+# 协议端也可能被单独起，找不到 OneBot 时把目录挂进 sys.path 再导。
+try:
+    import target as 目标契约
+except ImportError:  # pragma: no cover
+    _onebot = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "OneBot"))
+    if os.path.isdir(_onebot) and _onebot not in sys.path:
+        sys.path.insert(0, _onebot)
+    import target as 目标契约
 
-_是Windows = (sys.platform == "win32")
+MAGIC = 目标契约.帧magic
+帧头长 = 目标契约.帧头长
+
+_是Windows = (目标契约.系统() == "win32")
 
 # 帧操作码（跟载荷层 pipe.rs 对齐）
 OP_发请求 = 2       # sendRequest：客户端 → 载荷 → QQ
@@ -174,7 +184,7 @@ def _枚举管道():
 
 
 def 找载荷pid(运行时目录=None):
-    """Windows：认 QQ 主进程 pid —— 先读 运行时目录\\载荷pid.txt（注入器写的），
+    r"""Windows：认 QQ 主进程 pid —— 先读 运行时目录\载荷pid.txt（注入器写的），
     再扫 \\.\pipe\ 里的 qqhook-control-<pid>；不管哪条路，都要求 control+recv 两条管道同时在。"""
     已查 = [None]
 
@@ -268,7 +278,7 @@ class 帧会话:
     def _找路(self, 通道):
         """通道 = control / recv。Windows → 命名管道路径；Linux → unix socket 路径。"""
         if _是Windows:
-            return r"\\.\pipe\qqhook-%s-%d" % (通道, 找载荷pid(self.运行时目录))
+            return 目标契约.通道名(通道, 找载荷pid(self.运行时目录))
         return self._找socket("%s.sock" % 通道)
 
     def 断开(self):

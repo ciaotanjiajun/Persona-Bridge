@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import shutil
+import tempfile
 import subprocess
 import threading
 import time
@@ -374,7 +375,7 @@ def _抖音开扫(等秒=None):
                          "开": time.time(), "资料": ""}
 
     def 跑():
-        截图 = "/tmp/抖音登录页.png"
+        截图 = os.path.join(tempfile.gettempdir(), "抖音登录页.png")
         try:
             结果 = subprocess.run(
                 [sys.executable, 脚本, "--试扫", "--等", str(等秒), "--截图", 截图],
@@ -635,6 +636,9 @@ def 取色(强制=False):
         return _取色["值"]
 
     出 = {"ok": False, "源": "", "壁纸": "", "种子": "", "种子浅": "", "种子深": ""}
+    # busctl + 深度外观服务只在 Linux 桌面存在；其它平台直接降级到前端默认色
+    if os.name != "posix" or not shutil.which("busctl"):
+        return 出
     壁纸 = _bus串(_跑(["busctl", "--user", "call", _外观服务, _外观对象,
                        _外观服务, "GetCurrentWorkspaceBackground"]))
     if 壁纸.startswith("file:"):
@@ -756,12 +760,16 @@ def _自动(操作锁):
                             被内核挡过 = False
                         else:
                             内核 = "ptrace"
-                            try:
-                                with open("/proc/sys/kernel/yama/ptrace_scope",
-                                          encoding="utf-8") as f:
-                                    内核 = f.read().strip()
-                            except OSError:
-                                pass
+                            # ptrace_scope 是 Linux 内核旋钮；Win/mac 没有，别硬读
+                            if 层路径.目标契约.系统() == "linux":
+                                try:
+                                    with open("/proc/sys/kernel/yama/ptrace_scope",
+                                              encoding="utf-8") as f:
+                                        内核 = f.read().strip()
+                                except OSError:
+                                    pass
+                            else:
+                                内核 = "未知"
                             if "ptrace" in 原因 and 内核 not in ("0", "未知"):
                                 if not 被内核挡过:
                                     print("[自动] 注入被内核挡住：ptrace_scope=%s"

@@ -40,9 +40,16 @@
     连接/<平台>/载荷层  源码一份通吃（平台.h 单点分叉、现场生成.py 按 ELF/PE 分派），
                         但产物必须现场编译、锚点必须现场扫
     连接/<平台>/宿主层  连「地址」都只在这台机器成立 —— 本机绑定.json 不进包
+
+跨平台契约（对照 NotRainMeow）：
+    目标矩阵、QHP1 帧与 control/recv 通道命名在 目标.py 单点定义；
+    原生产物按「载荷层/artifacts/<目标>/」随包带齐、运行时按 current_target() 选，
+    上层不判断自己跑在什么系统上。本文件只把路径指向 目标.py 的当前目标结果。
 """
 
 import os
+
+import target as 目标契约  # 目标矩阵 / 载荷契约（同目录，单一事实源）
 
 本层 = OneBot = os.path.dirname(os.path.abspath(__file__))  # …/连接/源码/OneBot
 src根 = os.path.dirname(本层)                              # …/连接/src
@@ -265,8 +272,11 @@ def 账号目录(名):
 # 源码改完要重编，成品是编出来的 —— 两个变量指向不同目录，别混。
 载荷根 = os.path.join(载荷层, "source_layer")
 产物根 = os.path.join(载荷层, "artifacts")
-载荷so = os.path.join(产物根, "libqq_payload-final-1211.so")   # 成品库/libqq_payload-final-1211.so
-注入器 = os.path.join(载荷层, "utils", "injector")   # 工具库/注入器
+目标矩阵 = 目标契约.目标矩阵
+当前目标 = 目标契约.当前目标
+产物目录 = 目标契约.产物目录            # 载荷层/artifacts/<win32-x64|linux-x64|...>/
+载荷so = 目标契约.载荷路径()            # 按当前目标选成品（Linux 兼容存量 artifacts/）
+注入器 = 目标契约.注入器路径()          # 按当前目标选注入器（Win=injector_windows.py）
 桥接引导 = os.path.join(载荷根, "桥接引导.js")
 本机绑定 = os.environ.get("QQHOOK_本机绑定") or os.path.join(宿主层, "本机绑定.json")
 包样本 = os.path.join(实验根, "包样本")
@@ -277,4 +287,6 @@ def 说明():
     return {"Bot根": Bot根, "OneBot": 本层, "连接根": 连接根, "QQ根": QQ根,
             "protocol_layer": 协议层, "payload_layer": 载荷层, "host_layer": 宿主层,
             "账号根": 账号根, "控制台根": 控制台根, "日志根": 日志根, "实验根": 实验根,
-            "本机绑定": 本机绑定, "载荷so": 载荷so, "桥接引导": 桥接引导}
+            "本机绑定": 本机绑定, "载荷so": 载荷so, "桥接引导": 桥接引导,
+            "当前目标": 当前目标(), "目标矩阵": list(目标矩阵),
+            "产物目录": 产物目录(), "目标契约": 目标契约.说明()}

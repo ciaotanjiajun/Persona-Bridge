@@ -23,7 +23,7 @@ import message as 消息
 import media as 媒体
 import voice as 语音
 import voice_send as 送
-import fast_channel
+import fast_channel as 高速通道
 from untree import 解一个元素
 
 
