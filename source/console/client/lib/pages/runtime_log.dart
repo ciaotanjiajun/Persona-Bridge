@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../widgets.dart';
-import 'operation_output.dart';
+import 'output.dart';
 
 class LogsPage extends StatefulWidget {
   const LogsPage({super.key});

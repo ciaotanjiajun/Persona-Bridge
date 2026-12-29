@@ -40,7 +40,7 @@ for _p in (本层, mjs层, os.path.join(连接根, "source", "OneBot")):
 
 import layer_path as 层路径  # noqa: E402
 import qr_login as 扫码登录
-import browser_login_state as 浏览器登录态  # noqa: E402
+import login_state as 浏览器登录态  # noqa: E402
 import dm_page as 私信页  # noqa: E402  纯 Python CDP 版的浏览器桥（浏览器/私信页.py），不碰 node
 
 

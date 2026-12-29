@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../main.dart' show Look;
 import '../widgets.dart';
-import 'operation_output.dart';
+import 'output.dart';
 
 class AccountsPage extends StatefulWidget {
   const AccountsPage({super.key, required this.look});

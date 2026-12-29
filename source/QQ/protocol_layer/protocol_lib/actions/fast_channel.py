@@ -637,7 +637,7 @@ def 闪传发文件(原, params):
 
     A1 从 Rust actions/flash_send.rs 移植，实现在 动作库/闪传发送.py。
     """
-    from flash_transfer_send import 发闪传文件
+    from flash_send import 发闪传文件
     return 发闪传文件(原, params)
 
 

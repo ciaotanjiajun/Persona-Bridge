@@ -282,7 +282,7 @@ class WS客户端:
         self._ws = None
         self._已停 = False
         # 连接看护：指数退避 + 失败写因 + 状态上报
-        from OneBot.connection_guard import 连接看护
+        from OneBot.guard import 连接看护
         self._看护 = 连接看护("OneBot-WS-%s" % 角色)
 
     def 启动(self):

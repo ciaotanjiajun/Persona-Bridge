@@ -6,7 +6,7 @@
 常变的动作编排在 Python。本文件是 Python 侧那头——一行 JSON 一个原语调用。
 
 用法：
-    from primitive_client import 原语
+    from client import 原语
     r = 原语("127.0.0.1:3020")
     我 = r.调("取自己账号")                      # → "1508472365"
     包 = r.调("构造群列表")                       # → {"cmd":..,"body_hex":..}

@@ -49,7 +49,7 @@ def 看护重连(端, 间隔=2):
 
 
 def main():
-    import primitive_service as 原语服务
+    import service as 原语服务
     from protocol_side import 协议端
     from hook import 钩子
 

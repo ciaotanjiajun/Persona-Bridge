@@ -67,7 +67,7 @@ class 轮询骨架:
         _src_dir = os.path.dirname(_onebot_dir)                    # 源码/
         if _src_dir not in sys.path:
             sys.path.insert(0, _src_dir)
-        from OneBot.connection_guard import 连接看护
+        from OneBot.guard import 连接看护
         _看护 = 连接看护(self.平台名 or "轮询端")
         while not self._停.is_set():
             try:

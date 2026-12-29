@@ -17,10 +17,10 @@ import 'api.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'pages/event_stream.dart';
-import 'pages/operation_output.dart';
+import 'pages/output.dart';
 import 'pages/api_debug.dart';
 import 'pages/overview.dart';
-import 'pages/connection_params.dart';
+import 'pages/params.dart';
 import 'pages/account.dart';
 import 'pages/runtime_log.dart';
 

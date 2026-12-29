@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../widgets.dart';
-import 'operation_output.dart';
+import 'output.dart';
 
 class DebugPage extends StatefulWidget {
   const DebugPage({super.key});

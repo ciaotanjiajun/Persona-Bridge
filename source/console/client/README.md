@@ -27,10 +27,10 @@ lib/
     ├── overview.dart          各协议端状态
     ├── account.dart           账号管理
     ├── api_debug.dart         接口调试
-    ├── connection_params.dart 连接参数
+    ├── params.dart            连接参数
     ├── event_stream.dart      事件流水
     ├── runtime_log.dart       运行日志
-    └── operation_output.dart  操作输出
+    └── output.dart            操作输出
 ```
 
 ## 官方库优先约定

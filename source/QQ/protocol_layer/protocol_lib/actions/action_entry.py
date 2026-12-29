@@ -23,7 +23,7 @@ import threading
 本层 = os.path.dirname(os.path.abspath(__file__))
 协议库 = os.path.dirname(本层)
 sys.path.insert(0, 本层)
-# 先认协议库自己的 primitive_client（进程内直调 primitive_service），
+# 先认协议库自己的 client（进程内直调 service），
 # 别让 OneBot 下那份旧的 Rust 3020 客户端抢了同名 import。
 sys.path.insert(0, 协议库)
 # QQ 协议端会从同一个协议项目根计算 OneBot 路径。

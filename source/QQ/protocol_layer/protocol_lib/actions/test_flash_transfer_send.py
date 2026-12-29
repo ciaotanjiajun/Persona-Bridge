@@ -23,7 +23,7 @@ import tempfile
 sys.path.insert(0, 本层)
 
 import make as 造  # noqa: E402
-import flash_transfer_send as 闪传发送  # noqa: E402
+import flash_send as 闪传发送  # noqa: E402
 
 断言数 = [0]
 

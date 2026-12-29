@@ -10,7 +10,7 @@ class 原语:
     """调原语：`调(名, 参数)` 发一个原语、拿结果。"""
 
     def 调(self, 名, 参数=None):
-        import primitive_service as 原语服务
+        import service as 原语服务
         try:
             return 原语服务.执行(名, 参数 or {})
         except Exception as e:

@@ -28,7 +28,7 @@ while _p != os.path.dirname(_p) and not os.path.isfile(os.path.join(_p, "OneBot"
     _p = os.path.dirname(_p)
 _ONEBOT = os.path.join(_p, "OneBot")
 if _ONEBOT not in sys.path:
-    # 追加而非插到最前：protocol_lib 自己的 primitive_client（进程内直调 primitive_service）
+    # 追加而非插到最前：protocol_lib 自己的 client（进程内直调 service）
     # 必须优先于 OneBot 下那份旧的 Rust 3020 客户端，否则 QQ 动作层全报 Connection refused。
     sys.path.append(_ONEBOT)
 import direct as _直连模块  # noqa: E402

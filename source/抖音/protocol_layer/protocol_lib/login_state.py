@@ -34,7 +34,7 @@ import yaml
 mjs层 = os.path.join(os.path.dirname(本层), "browser")
 if mjs层 not in sys.path:
     sys.path.insert(0, mjs层)
-import login_state_page as 登录态页  # noqa: E402  纯 Python CDP 版注登录态（浏览器/登录态页.py）
+import inject_cookie as 登录态页  # noqa: E402  纯 Python CDP 版注登录态（浏览器/登录态页.py）
 
 # yaml 里这几格是「有它就算登录了」的那几格
 关键键 = ("sessionid", "sessionid_ss", "sid_tt", "uid_tt")

@@ -12,11 +12,11 @@ import importlib
 """
 
 
-from primitive_client import 原语
+from client import 原语
 
 # 逐个翻译好的动作模块登记在这里。
 模块们 = []
-for _名 in ("message", "query", "group_admin", "account", "friend", "group_settings", "emoji", "media", "space", "forward", "group_extension", "group_file", "flash_photo", "fast_channel", "voice"):
+for _名 in ("message", "query", "group_admin", "account", "friend", "group_settings", "emoji", "media", "space", "forward", "group_ext", "group_file", "flash_photo", "fast_channel", "voice"):
     模块们.append(importlib.import_module(_名))
 
 _原 = None

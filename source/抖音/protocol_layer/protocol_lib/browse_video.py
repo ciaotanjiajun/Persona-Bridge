@@ -46,8 +46,8 @@ if mjs层 not in sys.path:
 
 import layer_path as 层路径  # noqa: E402
 import qr_login as 扫码登录  # noqa: E402   ← 找 node / 找 puppeteer 用它那一份
-import browse_video_page as 刷视频页  # noqa: E402   ← 纯 Python CDP 版（看/下一条/自动刷/直播间们），不碰 node
-import browser_login_state as 浏览器登录态  # noqa: E402   ← cookie 临时文件（两个桥共用一份实现）
+import video_page as 刷视频页  # noqa: E402   ← 纯 Python CDP 版（看/下一条/自动刷/直播间们），不碰 node
+import login_state as 浏览器登录态  # noqa: E402   ← cookie 临时文件（两个桥共用一份实现）
 
 _进程内锁 = threading.Lock()
 

@@ -49,7 +49,7 @@ for _p in (层路径.控制台根,
            os.path.join(层路径.控制台根, "client")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
-import both_sides_state as 两端状态  # noqa: E402
+import sides as 两端状态  # noqa: E402
 import source as 来源表  # noqa: E402
 import access as 访问  # noqa: E402
 import local_process as 本地进程  # noqa: E402
