@@ -41,18 +41,23 @@
                         但产物必须现场编译、锚点必须现场扫
     连接/<平台>/宿主层  连「地址」都只在这台机器成立 —— 本机绑定.json 不进包
 
-跨平台契约（对照 NotRainMeow）：
-    目标矩阵、QHP1 帧与 control/recv 通道命名在 目标.py 单点定义；
-    原生产物按「载荷层/artifacts/<目标>/」随包带齐、运行时按 current_target() 选，
-    上层不判断自己跑在什么系统上。本文件只把路径指向 目标.py 的当前目标结果。
+跨平台契约（对照 NotRainMeow packages/runtime）：
+    目标矩阵、QHP1 帧与 control/recv 通道命名在 源码/runtime/target.py 单点定义；
+    发行清单在 runtime/native/<目标>/targets.json，原生产物按「载荷层/artifacts/<目标>/」
+    随包带齐、运行时按 current_target() 选，上层不判断自己跑在什么系统上。
+    本文件只把路径指向 目标契约 的当前目标结果。
 """
 
 import os
+import sys
 
-import target as 目标契约  # 目标矩阵 / 载荷契约（同目录，单一事实源）
+本层 = OneBot = os.path.dirname(os.path.abspath(__file__))  # …/source/OneBot
+src根 = os.path.dirname(本层)                              # …/source
+运行层 = os.path.join(src根, "runtime")                    # …/source/runtime（平台契约/发行层）
+if 运行层 not in sys.path:
+    sys.path.insert(0, 运行层)
 
-本层 = OneBot = os.path.dirname(os.path.abspath(__file__))  # …/连接/源码/OneBot
-src根 = os.path.dirname(本层)                              # …/连接/src
+import target as 目标契约  # noqa: E402  # 目标矩阵 / 载荷契约（runtime/，单一事实源）
 连接根 = os.path.dirname(src根)                            # …/连接
 Bot根 = os.path.dirname(连接根)                            # …/Bot（顶层）
 # 这个文件只管**连接自己**的目录关系。机器（persona-machine）那边的路径一律不知道、
@@ -284,7 +289,7 @@ def 账号目录(名):
 
 def 说明():
     """给控制台/自检用：一眼看清现在路径都指向哪。"""
-    return {"Bot根": Bot根, "OneBot": 本层, "连接根": 连接根, "QQ根": QQ根,
+    return {"Bot根": Bot根, "OneBot": 本层, "runtime": 运行层, "连接根": 连接根, "QQ根": QQ根,
             "protocol_layer": 协议层, "payload_layer": 载荷层, "host_layer": 宿主层,
             "账号根": 账号根, "控制台根": 控制台根, "日志根": 日志根, "实验根": 实验根,
             "本机绑定": 本机绑定, "载荷so": 载荷so, "桥接引导": 桥接引导,

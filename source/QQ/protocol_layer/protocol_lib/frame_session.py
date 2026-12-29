@@ -31,14 +31,14 @@ import sys
 import threading
 import time
 
-# 目标与通道契约统一由 OneBot/target.py 给出（载荷层/上层共用同一份事实源）。
-# 协议端也可能被单独起，找不到 OneBot 时把目录挂进 sys.path 再导。
+# 目标与通道契约统一由 source/runtime/target.py 给出（载荷层/上层共用同一份事实源）。
+# 协议端也可能被单独起，找不到 runtime 时把目录挂进 sys.path 再导。
 try:
     import target as 目标契约
 except ImportError:  # pragma: no cover
-    _onebot = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "OneBot"))
-    if os.path.isdir(_onebot) and _onebot not in sys.path:
-        sys.path.insert(0, _onebot)
+    _runtime = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "runtime"))
+    if os.path.isdir(_runtime) and _runtime not in sys.path:
+        sys.path.insert(0, _runtime)
     import target as 目标契约
 
 MAGIC = 目标契约.帧magic

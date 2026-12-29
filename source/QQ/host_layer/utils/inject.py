@@ -42,8 +42,9 @@ import time
 # 层间关系统一由 协议层/层路径.py 负责 —— 先把 协议层 挂到 sys.path，
 # 后面 `import 日志控制`、`import 层路径` 才找得到（顺序不能反）。
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # QQ根=src/QQ
-ONEBOT = os.path.join(os.path.dirname(ROOT), "OneBot")   # src/OneBot
-sys.path.insert(0, ONEBOT)                       # 层路径.py / 日志控制.py 在这
+src根 = os.path.dirname(ROOT)                     # src
+sys.path.insert(0, os.path.join(src根, "OneBot"))          # 层路径.py / 日志控制.py 在这
+sys.path.insert(0, os.path.join(src根, "runtime"))         # target.py / host_backend.py 在这
 sys.path.insert(0, os.path.join(ROOT, "protocol_layer"))  # 接口/ 编解码/ 服务/ 在这
 
 import log_control as 日志控制  # noqa: E402

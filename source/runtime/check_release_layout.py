@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""发行包布局自检 —— 对照 OneBot/target.py 的目标矩阵，查每个目标的原生产物是否齐。
+"""发行包布局自检 —— 对照 source/runtime/target.py 的目标矩阵，查每个目标的原生产物是否齐。
 
 用法：python3 check_release_layout.py [--json]
 对齐 NotRainMeow 的 tools/check-release-layout.mjs：

@@ -20,13 +20,12 @@ import importlib.util
 import os
 import sys
 
-# 目录关系问 OneBot/target.py 与 layer_path.py（单一事实源）
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_QQ根 = os.path.dirname(os.path.dirname(_HERE))
-_ONEBOT = os.path.join(os.path.dirname(_QQ根), "OneBot")
-if _ONEBOT not in sys.path:
-    sys.path.insert(0, _ONEBOT)
-import target as 目标契约  # noqa: E402
+# 本文件在 source/runtime/，与 target.py 同目录（对齐 nrm packages/bridge 的平台分派层）
+_HERE = os.path.dirname(os.path.abspath(__file__))          # source/runtime
+_src根 = os.path.dirname(_HERE)                              # source
+_QQ根 = os.path.join(_src根, "QQ")
+_HOST_UTILS = os.path.join(_QQ根, "host_layer", "utils")
+import target as 目标契约  # noqa: E402  # 同目录，单一事实源
 
 
 def 系统():
@@ -100,7 +99,7 @@ def 进程们():
         return 出
     if 系统() == "linux":
         # Linux 交给 inject.py 本体的 主进程们()，保持现网 /proc 认号逻辑零改动
-        spec = importlib.util.spec_from_file_location("inject_linux", os.path.join(_HERE, "inject.py"))
+        spec = importlib.util.spec_from_file_location("inject_linux", os.path.join(_HOST_UTILS, "inject.py"))
         模 = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(模)
         return 模.主进程们()

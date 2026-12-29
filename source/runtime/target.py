@@ -15,7 +15,8 @@
      原生产物按目标分目录随包带齐，不现场编译；macOS 目前没有有头注入载荷，
      显式列为不支持，而不是假装能跑。
 
-本文件只管「目标与契约」，不猜具体机器上的路径（那是 层路径.py / 宿主层的事）。
+本文件在 source/runtime/（对齐 NotRainMeow 的 packages/runtime），只管「目标与契约」，
+不猜具体机器上的路径（那是 层路径.py / 宿主层的事）。
 """
 
 import os
@@ -49,8 +50,11 @@ OP_收包 = 6
     "linux-arm64": "injector",
 }
 
-_载荷层 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "QQ", "payload_layer")
-_产物根 = os.path.join(_载荷层, "artifacts")
+_发行层 = os.path.dirname(os.path.abspath(__file__))        # source/runtime（对齐 nrm packages/runtime）
+_src根 = os.path.dirname(_发行层)                            # source
+_产物根 = os.path.join(_发行层, "native")                    # source/runtime/native/<目标>/（清单 + 成品）
+_载荷层 = os.path.join(_src根, "QQ", "payload_layer")
+_存量产物根 = os.path.join(_载荷层, "artifacts")              # 存量 Linux 包把 .so 放这里，兼容
 _工具根 = os.path.join(_载荷层, "utils")
 
 
@@ -95,12 +99,12 @@ def 不支持说明(目标=None):
 
 
 def 产物目录(目标=None):
-    """载荷层/artifacts/<目标>/ —— 按目标分目录，随包带齐。"""
+    """runtime/native/<目标>/ —— 按目标分目录，清单与成品随包带齐（对齐 nrm packages/runtime/native）。"""
     return os.path.join(_产物根, 目标 or 当前目标())
 
 
 def 载荷路径(目标=None):
-    """按目标找载荷成品；优先 <目标>/ 目录，回退存量 artifacts/ 布局（Linux 现网）。"""
+    """按目标找载荷成品；优先 runtime/native/<目标>/，回退存量 artifacts/ 布局（Linux 现网）。"""
     标 = 目标 or 当前目标()
     名 = 载荷文件名.get(标, "")
     if not 名:
@@ -108,10 +112,10 @@ def 载荷路径(目标=None):
     按目标 = os.path.join(产物目录(标), 名)
     if os.path.isfile(按目标):
         return 按目标
-    # 存量 Linux 包把 .so 直接放在 artifacts/ 下，只兼容「当前目标」，
+    # 存量 Linux 包把 .so 直接放在 载荷层/artifacts/ 下，只兼容「当前目标」，
     # 别让 linux-arm64 也回退到 x64 的 .so（那会误报成品齐全）
     if 标 == 当前目标() and 系统() == "linux":
-        存量 = os.path.join(_产物根, 名)
+        存量 = os.path.join(_存量产物根, 名)
         if os.path.isfile(存量):
             return 存量
     return 按目标
