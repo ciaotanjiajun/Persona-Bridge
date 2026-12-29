@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover
         sys.path.insert(0, _runtime)
     import target as 目标契约
 
-MAGIC = 目标契约.帧magic
+MAGIC = 目标契约.帧魔数
 帧头长 = 目标契约.帧头长
 
 _是Windows = (目标契约.系统() == "win32")

@@ -30,10 +30,10 @@ import sys
 未支持系统 = {"darwin": "macOS 暂无 QQNT 有头注入载荷（QQNT 的 macOS 客户端没有对应的注入面）"}
 
 # ---- QHP1 帧契约（与 frame_session.py / Rust 载荷 pipe.rs 逐字节一致）----
-帧magic = 0x31504851
+帧魔数 = 0x31504851
 帧头长 = 40
-OP_发请求 = 2
-OP_收包 = 6
+请求码 = 2
+收包码 = 6
 帧头格式 = "<IHHIiIIIIQ"
 
 # ---- 各目标的原生产物 / 注入器文件名 ----
@@ -50,12 +50,12 @@ OP_收包 = 6
     "linux-arm64": "injector",
 }
 
-_发行层 = os.path.dirname(os.path.abspath(__file__))        # source/runtime（对齐 nrm packages/runtime）
-_src根 = os.path.dirname(_发行层)                            # source
-_产物根 = os.path.join(_发行层, "native")                    # source/runtime/native/<目标>/（清单 + 成品）
-_载荷层 = os.path.join(_src根, "QQ", "payload_layer")
-_存量产物根 = os.path.join(_载荷层, "artifacts")              # 存量 Linux 包把 .so 放这里，兼容
-_工具根 = os.path.join(_载荷层, "utils")
+_发行根 = os.path.dirname(os.path.abspath(__file__))        # source/runtime（对齐 nrm packages/runtime）
+_源码根 = os.path.dirname(_发行根)                            # source
+_产物根 = os.path.join(_发行根, "native")                    # source/runtime/native/<目标>/（清单 + 成品）
+_载荷根 = os.path.join(_源码根, "QQ", "payload_layer")
+_存量根 = os.path.join(_载荷根, "artifacts")              # 存量 Linux 包把 .so 放这里，兼容
+_工具根 = os.path.join(_载荷根, "utils")
 
 
 def 系统():
@@ -115,7 +115,7 @@ def 载荷路径(目标=None):
     # 存量 Linux 包把 .so 直接放在 载荷层/artifacts/ 下，只兼容「当前目标」，
     # 别让 linux-arm64 也回退到 x64 的 .so（那会误报成品齐全）
     if 标 == 当前目标() and 系统() == "linux":
-        存量 = os.path.join(_存量产物根, 名)
+        存量 = os.path.join(_存量根, 名)
         if os.path.isfile(存量):
             return 存量
     return 按目标
@@ -164,5 +164,5 @@ def 说明():
         "载荷": 载荷路径(),
         "注入器": 注入器路径(),
         "帧头长": 帧头长,
-        "帧magic": 帧magic,
+        "帧魔数": 帧魔数,
     }

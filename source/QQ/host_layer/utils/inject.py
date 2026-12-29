@@ -44,14 +44,14 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # QQ根=src/QQ
 src根 = os.path.dirname(ROOT)                     # src
 sys.path.insert(0, os.path.join(src根, "OneBot"))          # 层路径.py / 日志控制.py 在这
-sys.path.insert(0, os.path.join(src根, "runtime"))         # target.py / host_backend.py 在这
+sys.path.insert(0, os.path.join(src根, "runtime"))         # target.py / host.py 在这
 sys.path.insert(0, os.path.join(ROOT, "protocol_layer"))  # 接口/ 编解码/ 服务/ 在这
 
 import log_control as 日志控制  # noqa: E402
 import layer_path as 层路径  # noqa: E402
 import local_process as 本地进程  # noqa: E402
 import target as 目标契约  # noqa: E402
-import host_backend as 宿主后端  # noqa: E402
+import host as 宿主后端  # noqa: E402
 
 
 # 账号在 数据/账号/<平台>/<账号>/ —— 平铺，一个号一个目录。

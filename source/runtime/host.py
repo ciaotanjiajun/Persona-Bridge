@@ -22,9 +22,9 @@ import sys
 
 # 本文件在 source/runtime/，与 target.py 同目录（对齐 nrm packages/bridge 的平台分派层）
 _HERE = os.path.dirname(os.path.abspath(__file__))          # source/runtime
-_src根 = os.path.dirname(_HERE)                              # source
-_QQ根 = os.path.join(_src根, "QQ")
-_HOST_UTILS = os.path.join(_QQ根, "host_layer", "utils")
+_源码根 = os.path.dirname(_HERE)                              # source
+_QQ根 = os.path.join(_源码根, "QQ")
+_宿主工具 = os.path.join(_QQ根, "host_layer", "utils")
 import target as 目标契约  # noqa: E402  # 同目录，单一事实源
 
 
@@ -99,7 +99,7 @@ def 进程们():
         return 出
     if 系统() == "linux":
         # Linux 交给 inject.py 本体的 主进程们()，保持现网 /proc 认号逻辑零改动
-        spec = importlib.util.spec_from_file_location("inject_linux", os.path.join(_HOST_UTILS, "inject.py"))
+        spec = importlib.util.spec_from_file_location("inject_linux", os.path.join(_宿主工具, "inject.py"))
         模 = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(模)
         return 模.主进程们()

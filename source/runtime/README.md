@@ -6,9 +6,9 @@
 
 ```
 source/runtime/
-├── target.py                 目标矩阵、QHP1 帧、control/recv 通道命名、产物/注入器路径（单一事实源）
-├── host_backend.py           宿主层平台分派（认号 / 挂载荷 / 配置根），Win 委托 injector_windows.py
-├── check_release_layout.py   发行布局自检：python3 check_release_layout.py [--json]
+├── target.py                  目标矩阵、QHP1 帧、control/recv 通道命名、产物/注入器路径（单一事实源）
+├── host.py                    宿主层平台分派（认号 / 挂载荷 / 配置根），Win 委托 injector_windows.py
+├── check.py                   发行布局自检：python3 check.py [--json]
 ├── native/<目标>/targets.json 按目标分目录的发行清单（成品随包带齐到此，或回退存量 artifacts/）
 └── README.md                 本文件
 ```

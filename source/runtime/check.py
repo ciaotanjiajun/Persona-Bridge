@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """发行包布局自检 —— 对照 source/runtime/target.py 的目标矩阵，查每个目标的原生产物是否齐。
 
-用法：python3 check_release_layout.py [--json]
+用法：python3 check.py [--json]
 对齐 NotRainMeow 的 tools/check-release-layout.mjs：
     目标矩阵有一份事实源，产物按 <目标>/ 分目录随包带齐，缺哪个直接报出来，
     不假装「跨平台可用」。退出码 0=全齐，1=有缺口（但本机当前目标必须齐）。
