@@ -642,9 +642,10 @@ class _AccountsPageState extends State<AccountsPage> {
     }
     final credentialState =
         (current['凭据状态'] as Map?)?.cast<String, dynamic>() ?? {};
-    // 后端只给掩码不给真值：已配置的凭据框里预填掩码并按密码点遮住，眼睛只解开到掩码
+    // 后端下发真值：凭据框预填初值并按密码点遮住，眼睛解开显示完整真值；
+    // 「没动初值＝不改」比对初值决定
     final credentialMask =
-        (current['凭据掩码'] as Map?)?.cast<String, dynamic>() ?? {};
+        (current['凭据值'] as Map?)?.cast<String, dynamic>() ?? {};
     final secretVisible = <String>{};
     final fields = <String>[
       '端口', '投递', '来源',
@@ -740,7 +741,7 @@ class _AccountsPageState extends State<AccountsPage> {
         final value = ctrls[key]!.text.trim();
         final old = '${current[key] ?? ''}';
         if (secretKeys.contains(key)) {
-          // 留空或还是后端掩码都算没改；敲了新值才算改动
+          // 留空或还是初值都算没改；敲了新值才算改动
           if (value.isNotEmpty && value != '${credentialMask[key] ?? ''}') {
             changed[key] = value;
           }
