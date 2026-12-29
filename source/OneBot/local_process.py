@@ -193,17 +193,17 @@ def 启动(平台, uin, 重启=False):
     日志路 = _日志路径(单元)
     环境 = dict(os.environ)
     环境["PYTHONUNBUFFERED"] = "1"
-    # 脱离会话：Linux 用 start_new_session；Windows 用 DETACHED_PROCESS +
-    # CREATE_NEW_PROCESS_GROUP（start_new_session/close_fds 在 Windows Popen 不支持）
-    启动参数 = dict(cwd=工作目录, stdin=subprocess.DEVNULL,
-                 stdout=日志, stderr=subprocess.STDOUT, env=环境)
-    if _是Windows:
-        启动参数["creationflags"] = (subprocess.DETACHED_PROCESS
-                                     | subprocess.CREATE_NEW_PROCESS_GROUP)
-    elif _是Linux:
-        启动参数["start_new_session"] = True
-        启动参数["close_fds"] = True
     with open(日志路, "ab") as 日志:
+        # 脱离会话：Linux 用 start_new_session；Windows 用 DETACHED_PROCESS +
+        # CREATE_NEW_PROCESS_GROUP（start_new_session/close_fds 在 Windows Popen 不支持）
+        启动参数 = dict(cwd=工作目录, stdin=subprocess.DEVNULL,
+                     stdout=日志, stderr=subprocess.STDOUT, env=环境)
+        if _是Windows:
+            启动参数["creationflags"] = (subprocess.DETACHED_PROCESS
+                                         | subprocess.CREATE_NEW_PROCESS_GROUP)
+        elif _是Linux:
+            启动参数["start_new_session"] = True
+            启动参数["close_fds"] = True
         进程 = subprocess.Popen([sys.executable, 入口, *参数], **启动参数)
     try:
         with open(_pid路径(单元), "w", encoding="utf-8") as f:
