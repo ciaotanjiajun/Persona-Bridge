@@ -197,8 +197,8 @@ List<NavGroup> _groups(Look look) => [
       NavGroup('工具', Icons.construction_outlined, [
         NavItem('接口调试', Icons.bug_report_outlined, () => DebugPage()),
       ]),
-      NavGroup('数据与日志', Icons.description_outlined, [
-        NavItem('数据与日志', Icons.description_outlined, () => TabbedPage(tabs: [
+      NavGroup('日志', Icons.description_outlined, [
+        NavItem('数据日志', Icons.description_outlined, () => TabbedPage(tabs: [
               NavItem('运行日志', Icons.description_outlined, () => LogsPage()),
               NavItem('事件流水', Icons.bolt_outlined, () => EventsPage()),
               NavItem('操作输出', Icons.terminal_outlined, () => OutputPage()),
