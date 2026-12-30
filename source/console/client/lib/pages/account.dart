@@ -394,7 +394,7 @@ class _AccountsPageState extends State<AccountsPage> {
             children: [
               ...actions,
               IconButton(
-                tooltip: '这个号的参数（端口 / 投递 / 令牌）',
+                tooltip: '这个号的参数 · 端口 / 投递 / 令牌',
                 onPressed: () => _accountParams(platform, u),
                 icon: const Icon(Icons.tune, size: 20),
               ),
@@ -601,7 +601,7 @@ class _AccountsPageState extends State<AccountsPage> {
               children: [
                 TextField(
                   controller: ctrl,
-                  decoration: const InputDecoration(labelText: '号（纯数字，号本身就是 uin）'),
+                  decoration: const InputDecoration(labelText: '号 · 纯数字，号本身就是 uin'),
                 ),
                 const SizedBox(height: 12),
                 // 平台是筛选项，用 Choice（一颗颗独立胶囊），跟日志页统一。
