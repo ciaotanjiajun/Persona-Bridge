@@ -90,7 +90,7 @@ def _开锁文件(账号目录):
 
 
 def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=False,
-      超时=180, 等列表秒=25, 截图=""):
+      超时=180, 等列表秒=25, 截图="", 图片=()):
     """调一次浏览器桥，返回它那格 JSON。**这是唯一进出的地方。**
 
     纯 Python CDP 版（浏览器/私信页.py），不依赖 node/puppeteer。
@@ -132,7 +132,7 @@ def 桥(账号目录, 模式, 到="", 文字="", 作品="", 提到=(), 只试=Fa
         else:
             答 = 私信页.桥(资料, str(模式).lstrip("-"), 到=str(到 or ""), 文字=str(文字 or ""),
                           cookie文件=(cookie柄.name if cookie柄 else ""), 等列表秒=int(等列表秒),
-                          提到=tuple(提到 or ()), 只试=bool(只试))
+                          提到=tuple(提到 or ()), 只试=bool(只试), 图片=tuple(图片 or ()))
     finally:
         if cookie柄:
             try:
@@ -181,12 +181,12 @@ def 读(账号目录, 到, **kw):
     return list(reversed(答.get("消息们") or [])), 答
 
 
-def 发(账号目录, 到, 文字, 提到=(), 只试=False, **kw):
-    """真发一条。成功与否看**回读**：我发的里面这句话的条数 +1、输入框空了 —— 两个都满足才算。
+def 发(账号目录, 到, 文字, 提到=(), 只试=False, 图片=(), **kw):
+    """真发一条（可带图片）。成功与否看**回读**：文字条数 +1 / 我发的图 +1、输入框空了。
 
-    返回桥那一格 JSON（里面有 回读 / 我发的之前 / 我发的之后，可当证据看）。
+    返回桥那一格 JSON（里面有 回读 / 我发的之前 / 我发的之后 / 图片，可当证据看）。
     """
-    答 = 桥(账号目录, "--发", 到=到, 文字=文字, 提到=提到, 只试=只试, **kw)
+    答 = 桥(账号目录, "--发", 到=到, 文字=文字, 提到=提到, 只试=只试, 图片=图片, **kw)
     if 答.get("ok") and 答.get("发出"):
         return 答
     类别 = 桥失败.没找到人 if 答.get("状态") in ("找不到", "重名", "没对上") else 桥失败.没发出去
@@ -203,6 +203,7 @@ def main():
     g.add_argument("--分享", action="store_true", help="把一条作品当卡片分享给某个会话（要 --作品 + --到）")
     a.add_argument("--到", default="", help="sec_uid（首选）或唯一昵称")
     a.add_argument("--文字", default="", help="要发的话")
+    a.add_argument("--图片", default="", help="要一起发的本地图片路径，多个用逗号分隔")
     a.add_argument("--作品", default="", help="作品 id（--分享 用）")
     a.add_argument("--at", default="", help="发之前先真 @ 这些人（逗号分隔；群里才管用）")
     a.add_argument("--只试", action="store_true", help="摆一遍但不按回车（验 @ 有没有插进去，不真发）")
@@ -220,8 +221,9 @@ def main():
         return 2
     try:
         提到 = [x for x in o.at.replace("，", ",").split(",") if x.strip()]
+        图们 = [x for x in o.图片.replace("，", ",").split(",") if x.strip()]
         答 = 桥(目录, 模式, 到=o.到, 文字=o.文字, 作品=o.作品, 提到=提到,
-                只试=o.只试, 超时=o.超时, 截图=o.截图)
+                只试=o.只试, 超时=o.超时, 截图=o.截图, 图片=图们)
     except 桥失败 as e:
         print("没成（%s）：%s" % (e.类别, e))
         return 1

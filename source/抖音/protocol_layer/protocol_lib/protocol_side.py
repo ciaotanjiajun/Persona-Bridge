@@ -171,10 +171,11 @@ def _读yaml(路径):
         return {}
 
 
-# 抖音只能发文字：图片/表情/语音这些段在网页端发不出去。
-# 以前这类段被 段们转纯文本 降级成 "[图片]" 两个字真发进聊天（2026-12-25 实锤：
-# 表情包在抖音私聊里变成了一条文字「[图片]」）。现在一律明确拒发，绝不降级。
-_媒体段类 = ("image", "mface", "marketface", "face", "record", "video", "file")
+# 抖音网页私信能发图片（input[type=file] → 上传 → 点「发送(N)」，2026-12-30 真机验证），
+# 但 emoji/语音/视频/文件这些段仍发不出去。
+# 历史事故（2026-12-25）：这类段被 段们转纯文本 降级成 "[图片]" 两个字真发进聊天，
+# 所以：image 段走真实上传；其它媒体段明确拒发，绝不降级成文字占位。
+_媒体段类 = ("mface", "marketface", "face", "record", "video", "file")
 
 
 def _有媒体段(原话):
@@ -188,8 +189,82 @@ def _有媒体段(原话):
 
 def _拒媒体():
     return {"status": "failed", "retcode": 1500,
-            "message": "抖音只能发文字，图片/emoji/语音发不出去（已拦下，不降级成文字占位）",
-            "data": {"类别": "只能发文字", "可重试": False}}
+            "message": "抖音只支持文字和图片，emoji/语音/视频/文件发不出去（已拦下，不降级成文字占位）",
+            "data": {"类别": "不支持的媒体", "可重试": False}}
+
+
+def _图后缀(raw):
+    """按文件头认图片后缀；认不出给 .png，避免浏览器按错 MIME 拒收。"""
+    if raw.startswith(b"\x89PNG"):
+        return ".png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if raw.startswith(b"GIF8"):
+        return ".gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return ".webp"
+    return ".png"
+
+
+def _拆图片段(原话):
+    """从 OneBot message 段里挑出 image 段，落成浏览器能上传的本地文件。
+
+    支持 data.file 为 base64://、file://、绝对路径、http(s)://；返回
+    `(图片路径们, 临时文件们, 错误说明)`，调用方发完负责删临时文件。
+    解析不出来（不是有效地址 / 取不到字节）就报错，绝不降级成「[图片]」文字。
+    """
+    import base64
+    import tempfile
+    import urllib.request
+
+    图们, 临时们, 错 = [], [], ""
+    if not isinstance(原话, list):
+        return 图们, 临时们, 错
+    for 段 in 原话:
+        if not isinstance(段, dict) or str(段.get("type") or "") != "image":
+            continue
+        址 = str((段.get("data") or {}).get("file") or (段.get("data") or {}).get("url") or "").strip()
+        if not 址:
+            错 = "image 段没给 file/url"
+            return 图们, 临时们, 错
+        try:
+            if 址.startswith("base64://"):
+                raw = base64.b64decode(址[len("base64://"):])
+            elif 址.startswith("http://") or 址.startswith("https://"):
+                请 = urllib.request.Request(址, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(请, timeout=20) as 响:
+                    raw = 响.read()
+            else:
+                路 = 址[7:] if 址.startswith("file://") else 址
+                with open(路, "rb") as f:
+                    raw = f.read()
+            if not raw:
+                raise ValueError("图片字节为空")
+            fd, 临 = tempfile.mkstemp(prefix="dy_img_", suffix=_图后缀(raw))
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            临时们.append(临)
+            图们.append(临)
+        except Exception as e:                                   # noqa: BLE001
+            错 = "图片段取不到（%s）：%s" % (址[:60], e)
+            for 临 in 临时们:
+                try:
+                    os.unlink(临)
+                except OSError:
+                    pass
+            return [], [], 错
+    return 图们, 临时们, 错
+
+
+def _纯文字段(原话):
+    """把 message 段里的 text 段拼起来 —— image 段不产出「[图片]」占位文字。"""
+    if isinstance(原话, str):
+        return 原话
+    出 = []
+    for 段 in (原话 if isinstance(原话, list) else []):
+        if isinstance(段, dict) and str(段.get("type") or "") == "text":
+            出.append(str((段.get("data") or {}).get("text") or ""))
+    return "".join(出)
 
 
 class 协议端(OneBot端, 轮询骨架):
@@ -474,7 +549,7 @@ class 协议端(OneBot端, 轮询骨架):
                 if 到 and 到.isdigit():
                     提.append(到)
                 continue
-            文.append(私信.段们转纯文本([段]))
+            文.append(_纯文字段([段]))
         if 段们:
             return 提, "".join(文)
         return [], (原话 if isinstance(原话, str) else "")
@@ -680,37 +755,49 @@ class 协议端(OneBot端, 轮询骨架):
             原话 = params.get("message")
             if _有媒体段(原话):
                 return _拒媒体()
-            # OneBot 11 的 message 既可能是段数组，也可能是一整串字符串，两种都要认
-            文字 = 原话 if isinstance(原话, str) else 私信.段们转纯文本(原话)
-            文字 = 文字 or str(params.get("text") or "")
-            if not str(文字 or "").strip():
-                raise ValueError("没给要发的内容（message 或 text）")
-            if not 人物:
-                raise ValueError("没给 user_id")
-            self.重读名片()
-            到, 怎么 = self._收件人(人物)
-            if not 到:
-                return {"status": "failed", "retcode": 1404,
-                        "message": "不知道该在页面上点谁：这个人还没有 sec_uid / 昵称。"
-                                   "先跑一次 名片.py --账号 %s 刷一遍名片表。" % self.uin,
-                        "data": None}
+            图们, 临时们, 图错 = _拆图片段(原话)
+            if 图错:
+                return {"status": "failed", "retcode": 1500,
+                        "message": 图错, "data": {"类别": "图片没取到", "可重试": False}}
             try:
-                答 = 发送.发(self.账号目录, 到, str(文字), 超时=self._发送超时)
-            except 发送.桥失败 as e:
-                日志控制.打("错误", "发私信没成（%s）：%s" % (e.类别, e))
-                return {"status": "failed", "retcode": self._码(e.类别),
-                        "message": "发不出去：%s" % e,
-                        "data": {"类别": e.类别, "可重试": e.值得重试}}
-            键 = "自己:%s:%d" % (私信._整(人物), int(time.time() * 1000))
-            self._消息[键] = {"conv": "", "uid": str(人物), "at": int(time.time()),
-                              "文字": str(文字), "昵称": self._昵称查(人物), "自己": True}
-            self._存消息()
-            self._统计["发包"] = self._统计.get("发包", 0) + 1
-            return {"status": "ok", "retcode": 0,
-                    "data": {"message_id": 键, "到": 答.get("到"),
-                             "按": 怎么,
-                             "回读": 答.get("回读"),
-                             "我发的条数": [答.get("我发的之前"), 答.get("我发的之后")]}}
+                # OneBot 11 的 message 既可能是段数组，也可能是一整串字符串，两种都要认
+                文字 = _纯文字段(原话) or str(params.get("text") or "")
+                if not str(文字 or "").strip() and not 图们:
+                    raise ValueError("没给要发的内容（message 或 text）")
+                if not 人物:
+                    raise ValueError("没给 user_id")
+                self.重读名片()
+                到, 怎么 = self._收件人(人物)
+                if not 到:
+                    return {"status": "failed", "retcode": 1404,
+                            "message": "不知道该在页面上点谁：这个人还没有 sec_uid / 昵称。"
+                                       "先跑一次 名片.py --账号 %s 刷一遍名片表。" % self.uin,
+                            "data": None}
+                try:
+                    答 = 发送.发(self.账号目录, 到, str(文字), 图片=图们, 超时=self._发送超时)
+                except 发送.桥失败 as e:
+                    日志控制.打("错误", "发私信没成（%s）：%s" % (e.类别, e))
+                    return {"status": "failed", "retcode": self._码(e.类别),
+                            "message": "发不出去：%s" % e,
+                            "data": {"类别": e.类别, "可重试": e.值得重试}}
+                键 = "自己:%s:%d" % (私信._整(人物), int(time.time() * 1000))
+                self._消息[键] = {"conv": "", "uid": str(人物), "at": int(time.time()),
+                                  "文字": str(文字), "图片数": len(图们),
+                                  "昵称": self._昵称查(人物), "自己": True}
+                self._存消息()
+                self._统计["发包"] = self._统计.get("发包", 0) + 1
+                return {"status": "ok", "retcode": 0,
+                        "data": {"message_id": 键, "到": 答.get("到"),
+                                 "按": 怎么,
+                                 "回读": 答.get("回读"),
+                                 "图片": 答.get("图片"),
+                                 "我发的条数": [答.get("我发的之前"), 答.get("我发的之后")]}}
+            finally:
+                for 临 in 临时们:
+                    try:
+                        os.unlink(临)
+                    except OSError:
+                        pass
 
         if action == "send_group_msg":
             # 2026-11-26 改口：以前这里是**一口回绝**（另一个号上实测回执 7523：自己重新
@@ -721,60 +808,72 @@ class 协议端(OneBot端, 轮询骨架):
             原话 = params.get("message")
             if _有媒体段(原话):
                 return _拒媒体()
-            # 群里的 @ 是真 @：at 段里的 uid 先换成「他在群里叫什么」，再让浏览器点出来。
-            # 换不出来（名册里没有、也没发过私信）就不假装 —— 退回纯文字「@uid」不体面，
-            # 那就干脆不 @，把这件事写回 data 里。
-            提们, 文字 = self._拆提到(原话)
-            文字 = 文字 or str(params.get("text") or "")
-            if not str(文字 or "").strip():
-                raise ValueError("没给要发的内容（message 或 text）")
-            if not 群:
-                raise ValueError("没给 group_id（发到哪个群）")
-            名, 怎么 = self._群名(群)
-            if not 名:
-                return {"status": "failed", "retcode": 1404,
-                        "message": "认不出这个群在页面上叫什么（%s）。"
-                                   "先跑一次 发送.py --列 看看群名，或者群里多聊两句再试。" % 怎么,
-                        "data": None}
-            提到们, 提不到 = [], []
-            if 提们:
-                self.重读名片()
-                for uid in 提们:
-                    叫 = self._群里的名(群, uid)
-                    (提到们 if 叫 else 提不到).append(叫 or uid)
-                if 提到们:
-                    日志控制.打("常规", "群里要 @：%s" % "、".join(提到们))
-                if 提不到:
-                    日志控制.打("常规", "这几个 @ 不出来（群里没有名字）：%s" % "、".join(提不到))
+            图们, 临时们, 图错 = _拆图片段(原话)
+            if 图错:
+                return {"status": "failed", "retcode": 1500,
+                        "message": 图错, "data": {"类别": "图片没取到", "可重试": False}}
             try:
-                答 = 发送.发(self.账号目录, 名, str(文字), 提到=提到们, 超时=self._发送超时)
-            except 发送.桥失败 as e:
-                日志控制.打("错误", "发群没成（%s）：%s" % (e.类别, e))
-                return {"status": "failed", "retcode": self._码(e.类别),
-                        "message": "发不出去：%s" % e,
-                        "data": {"类别": e.类别, "可重试": e.值得重试}}
-            码 = _回执码(答)
-            键 = "自己:%s:%d" % (私信._整(群), int(time.time() * 1000))
-            self._消息[键] = {"conv": "", "uid": str(群), "at": int(time.time()),
-                              "文字": str(文字), "昵称": 名, "自己": True}
-            self._存消息()
-            self._统计["发包"] = self._统计.get("发包", 0) + 1
-            if not 答.get("回读"):
-                return {"status": "failed", "retcode": 1500,
-                        "message": "页面回读没看到这条 —— 大概没发出去",
-                        "data": {"回执": 码}}
-            if 码 not in (None, 0):
-                # 回执有码又不是 0：服务端没收（群聊那个 7523 就是这一档）
-                return {"status": "failed", "retcode": 1500,
-                        "message": "服务端回执 %s：这条没收（群里别人可能看不见）" % 码,
-                        "data": {"回执": 码}}
-            return {"status": "ok", "retcode": 0,
-                    "data": {"message_id": 键, "群": 群, "群名": 名, "按": 怎么,
-                             "回执": 码,
-                             "提到": 答.get("提到") or None,
-                             "提不到": 提不到 or None,
-                             "回读": 答.get("回读"),
-                             "我发的条数": [答.get("我发的之前"), 答.get("我发的之后")]}}
+                # 群里的 @ 是真 @：at 段里的 uid 先换成「他在群里叫什么」，再让浏览器点出来。
+                # 换不出来（名册里没有、也没发过私信）就不假装 —— 退回纯文字「@uid」不体面，
+                # 那就干脆不 @，把这件事写回 data 里。
+                提们, 文字 = self._拆提到(原话)
+                文字 = 文字 or str(params.get("text") or "")
+                if not str(文字 or "").strip() and not 图们:
+                    raise ValueError("没给要发的内容（message 或 text）")
+                if not 群:
+                    raise ValueError("没给 group_id（发到哪个群）")
+                名, 怎么 = self._群名(群)
+                if not 名:
+                    return {"status": "failed", "retcode": 1404,
+                            "message": "认不出这个群在页面上叫什么（%s）。"
+                                       "先跑一次 发送.py --列 看看群名，或者群里多聊两句再试。" % 怎么,
+                            "data": None}
+                提到们, 提不到 = [], []
+                if 提们:
+                    self.重读名片()
+                    for uid in 提们:
+                        叫 = self._群里的名(群, uid)
+                        (提到们 if 叫 else 提不到).append(叫 or uid)
+                    if 提到们:
+                        日志控制.打("常规", "群里要 @：%s" % "、".join(提到们))
+                    if 提不到:
+                        日志控制.打("常规", "这几个 @ 不出来（群里没有名字）：%s" % "、".join(提不到))
+                try:
+                    答 = 发送.发(self.账号目录, 名, str(文字), 提到=提到们, 图片=图们, 超时=self._发送超时)
+                except 发送.桥失败 as e:
+                    日志控制.打("错误", "发群没成（%s）：%s" % (e.类别, e))
+                    return {"status": "failed", "retcode": self._码(e.类别),
+                            "message": "发不出去：%s" % e,
+                            "data": {"类别": e.类别, "可重试": e.值得重试}}
+                码 = _回执码(答)
+                键 = "自己:%s:%d" % (私信._整(群), int(time.time() * 1000))
+                self._消息[键] = {"conv": "", "uid": str(群), "at": int(time.time()),
+                                  "文字": str(文字), "图片数": len(图们), "昵称": 名, "自己": True}
+                self._存消息()
+                self._统计["发包"] = self._统计.get("发包", 0) + 1
+                if not (答.get("回读") or (答.get("图片") or {}).get("回读")):
+                    return {"status": "failed", "retcode": 1500,
+                            "message": "页面回读没看到这条 —— 大概没发出去",
+                            "data": {"回执": 码}}
+                if 码 not in (None, 0):
+                    # 回执有码又不是 0：服务端没收（群聊那个 7523 就是这一档）
+                    return {"status": "failed", "retcode": 1500,
+                            "message": "服务端回执 %s：这条没收（群里别人可能看不见）" % 码,
+                            "data": {"回执": 码}}
+                return {"status": "ok", "retcode": 0,
+                        "data": {"message_id": 键, "群": 群, "群名": 名, "按": 怎么,
+                                 "回执": 码,
+                                 "提到": 答.get("提到") or None,
+                                 "提不到": 提不到 or None,
+                                 "回读": 答.get("回读"),
+                                 "图片": 答.get("图片"),
+                                 "我发的条数": [答.get("我发的之前"), 答.get("我发的之后")]}}
+            finally:
+                for 临 in 临时们:
+                    try:
+                        os.unlink(临)
+                    except OSError:
+                        pass
 
         # 机器人照 QQ 的习惯会先亮「正在输入」、发表情回应；这里当成功收下什么也不做，
         # 不然每轮对话都刷一条「动作失败」，真出问题反而看不见。
@@ -792,7 +891,7 @@ class 协议端(OneBot端, 轮询骨架):
                     "data": None}
 
         if action == "can_send_image":
-            return {"status": "ok", "retcode": 0, "data": {"yes": False}}
+            return {"status": "ok", "retcode": 0, "data": {"yes": True}}
         if action == "can_send_record":
             return {"status": "ok", "retcode": 0, "data": {"yes": False}}
 

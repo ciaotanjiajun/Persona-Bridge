@@ -132,7 +132,12 @@ _JS读消息 = r"""
       for (const k of 键名) { if (typeof o[k] === 'string' && o[k].trim()) { 昵称 = o[k].trim().slice(0, 40); break; } }
       if (昵称) break;
     }
-    出.push({ 边, 昵称, 文字, awe: 内容.aweType || 0 });
+    // 非头像的大图（宽/高 >= 60）说明这是一条图片消息，读消息要能认出来
+    const 大图 = Array.prototype.slice.call(n.querySelectorAll('img')).some(function (img) {
+      const b = img.getBoundingClientRect();
+      return b.width >= 60 || b.height >= 60;
+    });
+    出.push({ 边, 昵称, 文字, 有图: 大图, awe: 内容.aweType || 0 });
   });
   return JSON.stringify(出);
 })()
@@ -252,7 +257,8 @@ def 读消息(页器):
         if 表[i].get("边"):
             带着 = 表[i]["边"]
         表[i]["谁"] = 表[i].get("边") or 带着 or "unknown"
-    return [{"谁": m.get("谁"), "昵称": m.get("昵称"), "文字": m.get("文字")} for m in 表]
+    return [{"谁": m.get("谁"), "昵称": m.get("昵称"), "文字": m.get("文字"),
+             "有图": bool(m.get("有图"))} for m in 表]
 
 
 def 右栏标题(页器):
@@ -469,9 +475,60 @@ _JS找输入框 = r"""
 _JS框内文 = r"""(() => { const e = document.querySelector('[data-发用框="1"]') || document.querySelector('[contenteditable="true"], textarea'); return e ? String(e.innerText||e.value||'') : ''; })()"""
 _JS箱剩 = r"""(() => { const e = document.querySelector('[data-发用框="1"]') || document.querySelector('[contenteditable="true"], textarea'); return (e ? String(e.innerText||e.value||'') : '').replace(/[\u200b\s]/g,'').length; })()"""
 
+# 选完图片后底部出现「发送（N）」待发附件按钮；用文字定位它，别猜 class（抖音改版频繁）
+_JS找待发发送钮 = r"""
+(() => {
+  const 钮们 = Array.prototype.slice.call(document.querySelectorAll('button,[role=button],div[class*="Send"],div[class*="send"]'));
+  const 钮 = 钮们.find((e) => {
+    const t = String(e.innerText || '').replace(/\s+/g, '');
+    return /^发送[（(]\d+[)）]$/.test(t);
+  });
+  if (!钮) return null;
+  const r = 钮.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return null;
+  return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2),
+           文: String(钮.innerText||'').trim(), 禁用: !!钮.disabled };
+})()
+"""
 
-def 发(页器, 到, 文字, 提到=(), 只试=False):
-    """点开会话→(可选@)→打字→回车→回读确认。支持 @提及/只试(群聊)。"""
+
+def 发图片(页器, 图片们):
+    """往当前会话的输入框塞一张/多张图并点「发送（N）」。
+
+    抖音网页私信选图后**不会自动发**，底部出现「发送（N）」待发按钮（实测 32×32 PNG
+    setFileInputFiles 后 1 秒内出现「发送（1）」+「取消」）。所以：
+      ① DOM.setFileInputFiles → 触发前端上传；
+      ② 轮询等「发送（N）」出现，确认图片已进待发区；
+      ③ 点「发送（N）」真发。
+    返回 {ok, 说明, 待发}。
+    """
+    图片们 = [str(p) for p in (图片们 or ()) if p]
+    if not 图片们:
+        return {"ok": False, "说明": "没给图片路径"}
+    try:
+        页器.上传文件("input.semi-upload-hidden-input", 图片们)
+    except Exception as e:                                       # noqa: BLE001
+        return {"ok": False, "说明": "图片塞不进上传控件：%s" % e}
+    钮 = None
+    for _ in range(15):
+        time.sleep(0.5)
+        钮 = 页器.求值(_JS找待发发送钮)
+        if 钮 and not 钮.get("禁用"):
+            break
+    if not 钮:
+        return {"ok": False, "说明": "上传后没出现「发送（N）」按钮（上传没成／页面改版／风控）"}
+    if 钮.get("禁用"):
+        return {"ok": False, "说明": "「%s」按钮一直灰着（图片还没传完）" % 钮.get("文")}
+    页器.点(钮["x"], 钮["y"])
+    页器.等(1.0)
+    # 待发按钮消失才算真提交了
+    残余 = 页器.求值(_JS找待发发送钮)
+    return {"ok": not 残余, "待发": 钮.get("文"),
+            "说明": "" if not 残余 else "点了「%s」但待发条还在（可能没发出去）" % 钮.get("文")}
+
+
+def 发(页器, 到, 文字, 提到=(), 只试=False, 图片=()):
+    """点开会话→(可选@)→打字→上传图片→回车/点发送→回读确认。支持 @提及/只试(群聊)。"""
     开 = 打开会话(页器, 到)
     if 开["状态"] != "开了":
         return {"ok": False, "模式": "发", "发出": False, "状态": 开["状态"], "说明": 开.get("说明"),
@@ -507,16 +564,19 @@ def 发(页器, 到, 文字, 提到=(), 只试=False):
         正文前缀 = "".join("@" + str(n) + " " for n in 提到)
     提到失败 = [n for n in 提到 if n not in 提到们成] if (提到 and len(提到们成) != len(提到)) else []
     正文 = 正文前缀 + str(文字)
+    图片们 = [str(p) for p in (图片 or ()) if p]
+    有图 = bool(图片们)
     段们 = 正文.split("\n")
-    for i, 段 in enumerate(段们):
-        if i:
-            页器.组合键(["Shift"], "Enter", "Enter", 13)
-            页器.等(0.15)
-        if 段:
-            页器.打字(段)
-    页器.等(0.8)
+    if 净字(正文):
+        for i, 段 in enumerate(段们):
+            if i:
+                页器.组合键(["Shift"], "Enter", "Enter", 13)
+                页器.等(0.15)
+            if 段:
+                页器.打字(段)
+        页器.等(0.8)
     进了 = str(页器.求值(_JS框内文) or "")
-    if not 进了.strip():
+    if not 进了.strip() and not 有图:
         return {"ok": False, "模式": "发", "发出": False, "说明": "正文没进输入框（可能被风控拦了）"}
     if 只试:
         at数 = 框里at数(页器)
@@ -527,9 +587,10 @@ def 发(页器, 到, 文字, 提到=(), 只试=False):
         return {"ok": (at数 >= len(提到们成)) if 提到 else True, "模式": "发", "发出": False, "只试": True,
                 "到": 开["人"].get("昵称"), "sec_uid": 开["人"].get("sec_uid"), "at段": at数,
                 "框里": 箱.get("文"), "提到后框里": 提到后框里, "框html": 箱.get("html"), "at段们": 箱.get("at段们"),
+                "图片数": len(图片们),
                 "提到": ({"成了": 提到们成, "退回纯文字": bool(正文前缀), "明细": 提到结果} if 提到 else None),
-                "说明": "只试：摆好了没按回车（框里已清空）"}
-    if 提到们成:
+                "说明": "只试：摆好了没按回车（框里已清空，图片也没上传）"}
+    if 提到们成 and 净字(正文):
         框文 = 页器.求值("(() => { const e = document.querySelector('[data-发用框=\"1\"]'); return e ? String(e.innerText||'').replace(/\\u200b/g,'') : ''; })()") or ""
         该开头 = "".join("@" + str(n) for n in 提到们成)
         if not 净字(框文).startswith(净字(该开头)):
@@ -542,30 +603,70 @@ def 发(页器, 到, 文字, 提到=(), 只试=False):
         except Exception:                                         # noqa: BLE001
             pass
         页器.等(0.4)
-    页器.回车()
 
+    # 文字与图片分两步发、各自回读：图文一起上传时「发送（N）」按钮是否带走正文
+    # 未在真机验证，分步发最稳（文字在前、图在后，也符合聊天习惯）。
     def 算(表):
         return len([m for m in 表 if m.get("谁") == "me" and m.get("文字") and _紧(m["文字"]).endswith(_紧(文字))])
+
+    def 算图(表):
+        return len([m for m in 表 if m.get("谁") == "me" and m.get("有图")])
+
     前数 = 算(前)
-    后数 = 算(读消息(页器))
-    for _ in range(8):
-        if 后数 > 前数:
-            break
-        页器.等(1)
+    图前 = 算图(前)
+    后数 = 前数
+    文字回了 = None
+    if 净字(正文):
+        页器.回车()
         后数 = 算(读消息(页器))
+        for _ in range(8):
+            if 后数 > 前数:
+                break
+            页器.等(1)
+            后数 = 算(读消息(页器))
+        文字回了 = 后数 > 前数
+        页器.等(0.5)
+
+    图片结果, 图成了 = {}, True
+    if 有图:
+        图片结果 = 发图片(页器, 图片们)
+        if 图片结果.get("ok"):
+            图后 = 算图(读消息(页器))
+            for _ in range(10):
+                if 图后 > 图前:
+                    break
+                页器.等(1)
+                图后 = 算图(读消息(页器))
+            图片结果["回读"] = 图后 > 图前
+            图片结果["我发的图之前"] = 图前
+            图片结果["我发的图之后"] = 图后
+            图成了 = 图片结果["回读"]
+        else:
+            图成了 = False
+
     箱里还剩 = int(页器.求值(_JS箱剩) or 0)
-    回了 = 后数 > 前数
-    成了 = 回了 and 箱里还剩 == 0
+    文字成了 = (文字回了 is None or (文字回了 and 箱里还剩 == 0))
+    回了 = (文字回了 is None or 文字回了) and (not 有图 or bool(图片结果.get("回读")))
+    成了 = 文字成了 and 图成了
+    说明 = []
+    if 文字回了 is False:
+        说明.append("文字回读没在「我发的」里找到——可能没发出去")
+    if 有图:
+        说明.append(("图片回读到了（我发的图+%d）" % max(0, 图片结果.get("我发的图之后", 0) - 图前))
+                    if 图成了 else ("图片没发成：%s" % (图片结果.get("说明") or "回读没看到新图")))
+    if not 说明:
+        说明.append("回读到了这条（我发的条数+1，输入框也空了）")
+    说明.append("（@没全成，退回纯文字了）" if 正文前缀 else "")
     return {"ok": 成了, "模式": "发", "发出": 成了, "到": 开["人"].get("昵称"), "sec_uid": 开["人"].get("sec_uid"),
-            "靠": 开.get("靠"), "长度": len(str(文字)), "回读": 回了, "我发的之前": 前数, "我发的之后": 后数,
+            "靠": 开.get("靠"), "长度": len(str(文字)), "图片数": len(图片们),
+            "回读": 回了, "我发的之前": 前数, "我发的之后": 后数,
+            "图片": (图片结果 or None),
             "提到": ({"成了": 提到们成, "没成": 提到失败, "明细": 提到结果, "退回纯文字": bool(正文前缀)} if 提到 else None),
             "输入框剩余": 箱里还剩,
-            "说明": ("回读到了这条（我发的条数+1，输入框也空了）" if 成了
-                     else ("回读没在「我发的」里找到——可能没发出去" if not 回了 else "正文发出去了但框没清空"))
-                    + ("（@没全成，退回纯文字了）" if 正文前缀 else "")}
+            "说明": "".join(说明)}
 
 
-def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=25, 提到=(), 只试=False):
+def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=25, 提到=(), 只试=False, 图片=()):
     """跑一次浏览器交互，返回 dict（同 浏览器桥.mjs 的输出）。"""
     if not 模式:
         return {"ok": False, "说明": "缺模式：列/读/发 三选一"}
@@ -605,7 +706,7 @@ def 桥(资料目录, 模式, 到="", 文字="", cookie文件="", 等列表秒=2
                     "条数": len(消息们), "我发的": len([m for m in 消息们 if m.get("谁") == "me"]),
                     "消息们": 消息们}
         if 模式 == "发":
-            答 = 发(页器, 到, 文字, 提到=提到, 只试=只试)
+            答 = 发(页器, 到, 文字, 提到=提到, 只试=只试, 图片=图片)
             答["浏览器"] = 页器.浏览器路径
             return 答
         return {"ok": False, "说明": "未知模式：" + 模式}
@@ -624,9 +725,11 @@ def main(argv=None):
     g.add_argument("--发", action="store_true")
     a.add_argument("--到", default="")
     a.add_argument("--文字", default="")
+    a.add_argument("--图片", default="", help="要一起发的本地图片路径，多个用逗号分隔")
     o = a.parse_args(argv)
     模式 = "列" if o.列 else "读" if o.读 else "发"
-    答 = 桥(o.profile, 模式, 到=o.到, 文字=o.文字, cookie文件=o.cookie, 等列表秒=o.等列表)
+    图们 = [x for x in o.图片.replace("，", ",").split(",") if x.strip()]
+    答 = 桥(o.profile, 模式, 到=o.到, 文字=o.文字, cookie文件=o.cookie, 等列表秒=o.等列表, 图片=图们)
     print(json.dumps(答, ensure_ascii=False, indent=1))
     sys.exit(0 if 答.get("ok") else 1)
 

@@ -347,6 +347,26 @@ class 浏览器:
         """往当前焦点输入文本（Input.insertText，等价 puppeteer 的 page.keyboard.type 的插入）。"""
         self.命令("Input.insertText", {"text": 文本})
 
+    def 上传文件(self, 选择器, 文件们):
+        """往匹配选择器的 <input type=file> 塞本地文件（DOM.setFileInputFiles）。
+
+        抖音私信页的上传控件是隐藏的 input[type=file]（semi-upload-hidden-input，
+        multiple），直接 setFileInputFiles 会触发前端的 change → 上传 → 出现「发送(N)」
+        待发附件按钮。文件们传绝对路径列表。返回 nodeId 便于排查。
+        """
+        import os
+        文件们 = [os.path.abspath(str(f)) for f in (文件们 or ()) if f]
+        if not 文件们:
+            return None
+        self.命令("DOM.enable")
+        doc = self.命令("DOM.getDocument", {"depth": -1})
+        q = self.命令("DOM.querySelector", {"nodeId": doc["root"]["nodeId"], "selector": 选择器})
+        node = q.get("nodeId")
+        if not node:
+            raise RuntimeError("找不到上传控件 %s（页面可能改版了）" % 选择器)
+        self.命令("DOM.setFileInputFiles", {"nodeId": node, "files": 文件们})
+        return node
+
     def 滚(self, x=640, y=400, dy=800):
         self.命令("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y,
                                               "deltaX": 0, "deltaY": dy})
