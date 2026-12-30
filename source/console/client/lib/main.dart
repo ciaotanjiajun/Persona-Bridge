@@ -194,7 +194,7 @@ List<NavGroup> _groups(Look look) => [
         NavItem('运行概览', Icons.dashboard_outlined, () => OverviewPage(look: look)),
         NavItem('平台账号', Icons.people_outline, () => AccountsPage(look: look)),
       ]),
-      NavGroup('工具', Icons.build_outlined, [
+      NavGroup('工具', Icons.construction_outlined, [
         NavItem('接口调试', Icons.bug_report_outlined, () => DebugPage()),
       ]),
       NavGroup('数据与日志', Icons.description_outlined, [
