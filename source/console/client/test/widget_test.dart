@@ -47,7 +47,7 @@ void main() {
     }
   });
 
-  testWidgets('官方组件替换：Card / ChoiceChip / Pill / ListTile / Divider',
+  testWidgets('官方组件替换：Card / 共享滑块 / Pill / ListTile / Divider',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(brightness: Brightness.light),
@@ -73,7 +73,9 @@ void main() {
     ));
 
     expect(find.byType(Card), findsNWidgets(2));
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_CapBar'), findsWidgets);
+    expect(find.byType(ChoiceChip), findsNothing);
     expect(find.byType(SegmentedButton<String>), findsNothing);
     expect(find.byType(Pill), findsWidgets);
     expect(find.byType(ListTile), findsWidgets);
@@ -81,7 +83,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Seg 使用官方 ChoiceChip 胶囊并保持单选回调', (tester) async {
+  testWidgets('Seg 使用共享滑块胶囊导航栏并保持单选回调', (tester) async {
     final calls = <Set<String>>[];
     Widget build(String sel) => MaterialApp(
           theme: buildTheme(brightness: Brightness.light),
@@ -99,16 +101,14 @@ void main() {
 
     await tester.pumpWidget(build('全部'));
     expect(find.byType(SegmentedButton<String>), findsNothing);
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
-    final chip = tester.widget<ChoiceChip>(
-      find.ancestor(of: find.text('QQ'), matching: find.byType(ChoiceChip)).first,
-    );
-    expect(chip.shape, isA<StadiumBorder>());
-    expect(chip.showCheckmark, isFalse);
+    expect(find.byType(ChoiceChip), findsNothing);
+    final bar = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_CapBar');
+    expect(bar, findsOneWidget);
 
-    final w0 = tester.getSize(find.byType(Wrap)).width;
+    final w0 = tester.getSize(bar).width;
     await tester.pumpWidget(build('QQ'));
-    expect(tester.getSize(find.byType(Wrap)).width, w0);
+    expect(tester.getSize(bar).width, w0);
     await tester.tap(find.text('全部'));
     expect(calls, [
       {'全部'}
